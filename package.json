@@ -1,0 +1,23 @@
+{
+  "name": "kibera-docs",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AfroDocs — Générateur de documents administratifs par IA pour l'Afrique",
+  "scripts": {
+    "install:all": "npm --prefix backend install && npm --prefix frontend install",
+    "dev": "concurrently -n api,web -c green,cyan \"npm --prefix backend run dev\" \"npm --prefix frontend run dev\"",
+    "build": "npm --prefix backend run build && npm --prefix frontend run build",
+    "start": "npm --prefix backend run start",
+    "lint": "npm --prefix backend run lint && npm --prefix frontend run lint"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0"
+  },
+  "allowScripts": {
+    "file:../../yargs@17.7.2/node_modules/yargs": true,
+    "file:../../cliui@8.0.1/node_modules/cliui": true,
+    "file:../../get-caller-file@2.0.5/node_modules/get-caller-file": true,
+    "file:../../y18n@5.0.8/node_modules/y18n": true,
+    "file:../../yargs-parser@21.1.1/node_modules/yargs-parser": true
+  }
+}

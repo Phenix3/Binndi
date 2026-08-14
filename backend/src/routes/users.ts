@@ -1,0 +1,120 @@
+import { Router, type Request, type Response } from 'express';
+import bcrypt from 'bcryptjs';
+import { z } from 'zod';
+import { db } from '../db.js';
+import { requireAuth, requireAdmin } from '../middleware/auth.js';
+import { creditUser, debitUser } from '../services/credits.js';
+
+const router = Router();
+router.use(requireAuth, requireAdmin);
+
+function safe(u: { id: number; email: string; name: string; role: string; credits: number; is_active: number; created_at: string; last_login_at: string | null }) {
+  return u;
+}
+
+router.get('/', (_req: Request, res: Response) => {
+  const rows = db
+    .prepare(
+      `SELECT u.id, u.email, u.name, u.role, u.credits, u.is_active, u.created_at, u.last_login_at,
+              (SELECT COUNT(*) FROM documents d WHERE d.user_id = u.id) as documents_count,
+              (SELECT COALESCE(SUM(credits_charged),0) FROM documents d WHERE d.user_id = u.id AND d.status='generated') as credits_spent
+       FROM users u ORDER BY u.id DESC`
+    )
+    .all() as {
+    id: number;
+    email: string;
+    name: string;
+    role: string;
+    credits: number;
+    is_active: number;
+    created_at: string;
+    last_login_at: string | null;
+    documents_count: number;
+    credits_spent: number;
+  }[];
+  res.json({ users: rows.map(safe) });
+});
+
+router.post('/', (req: Request, res: Response) => {
+  const parsed = z
+    .object({ email: z.string().email(), name: z.string().min(2), password: z.string().min(8), role: z.enum(['admin', 'user']).default('user'), credits: z.number().min(0).default(0) })
+    .safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Données invalides' });
+  const { email, name, password, role, credits } = parsed.data;
+  if (db.prepare('SELECT id FROM users WHERE email = ?').get(email.toLowerCase())) {
+    return res.status(409).json({ error: 'Adresse e-mail déjà utilisée' });
+  }
+  const hash = bcrypt.hashSync(password, 10);
+  const info = db.prepare('INSERT INTO users (email, name, password_hash, role, credits, is_active) VALUES (?,?,?,?,?,1)').run(email.toLowerCase(), name, hash, role, credits);
+  res.status(201).json({ user: { id: Number(info.lastInsertRowid), email, name, role, credits, is_active: 1 } });
+});
+
+router.patch('/:id', (req: Request, res: Response) => {
+  const id = Number(req.params.id);
+  const existing = db.prepare('SELECT * FROM users WHERE id = ?').get(id) as { id: number } | undefined;
+  if (!existing) return res.status(404).json({ error: 'Utilisateur introuvable' });
+
+  const parsed = z
+    .object({
+      name: z.string().min(2).optional(),
+      role: z.enum(['admin', 'user']).optional(),
+      is_active: z.boolean().optional(),
+      password: z.string().min(8).optional(),
+      credits: z.number().min(-1000000).max(1000000).optional(),
+      credits_op: z.enum(['set', 'add']).default('set'),
+    })
+    .safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Données invalides' });
+
+  const updates: string[] = [];
+  const values: unknown[] = [];
+
+  if (parsed.data.name !== undefined) {
+    updates.push('name = ?');
+    values.push(parsed.data.name);
+  }
+  if (parsed.data.role !== undefined) {
+    updates.push('role = ?');
+    values.push(parsed.data.role);
+  }
+  if (parsed.data.is_active !== undefined) {
+    updates.push('is_active = ?');
+    values.push(parsed.data.is_active ? 1 : 0);
+  }
+  if (parsed.data.password !== undefined) {
+    updates.push('password_hash = ?');
+    values.push(bcrypt.hashSync(parsed.data.password, 10));
+  }
+  if (parsed.data.credits !== undefined) {
+    if (parsed.data.credits_op === 'add') {
+      updates.push('credits = credits + ?');
+      values.push(parsed.data.credits);
+      if (parsed.data.credits >= 0) {
+        db.prepare("INSERT INTO transactions (user_id, amount, type, description) VALUES (?,?, 'bonus', ?)").run(id, parsed.data.credits, 'Ajustement de crédits par un administrateur');
+      } else {
+        db.prepare("INSERT INTO transactions (user_id, amount, type, description) VALUES (?,?, 'charge', ?)").run(id, parsed.data.credits, 'Ajustement de crédits par un administrateur');
+      }
+    } else {
+      const delta = parsed.data.credits - ((db.prepare('SELECT credits FROM users WHERE id = ?').get(id) as { credits: number }).credits ?? 0);
+      updates.push('credits = ?');
+      values.push(parsed.data.credits);
+      if (delta !== 0) {
+        db.prepare("INSERT INTO transactions (user_id, amount, type, description) VALUES (?,?, 'bonus', ?)").run(id, delta, 'Ajustement de crédits par un administrateur');
+      }
+    }
+  }
+
+  if (updates.length > 0) {
+    db.prepare(`UPDATE users SET ${updates.join(', ')} WHERE id = ?`).run(...values, id);
+  }
+  const row = db.prepare('SELECT id, email, name, role, credits, is_active, created_at FROM users WHERE id = ?').get(id);
+  res.json({ user: safe(row as never) });
+});
+
+router.get('/:id/transactions', (req: Request, res: Response) => {
+  const id = Number(req.params.id);
+  const tx = db.prepare('SELECT * FROM transactions WHERE user_id = ? ORDER BY id DESC LIMIT 100').all(id);
+  res.json({ transactions: tx });
+});
+
+export default router;

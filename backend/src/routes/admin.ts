@@ -1,0 +1,416 @@
+import { Router, type Request, type Response } from 'express';
+import { z } from 'zod';
+import { db } from '../db.js';
+import { requireAuth, requireAdmin } from '../middleware/auth.js';
+import { setSetting, getSettings, listCurrencies } from '../services/settings.js';
+import { listAvailableModels } from '../services/ai.js';
+import { REGIONS } from '../data/countries.js';
+import type { FieldConfig, Agent, Currency } from '../types.js';
+
+const router = Router();
+router.use(requireAuth, requireAdmin);
+
+// ---------- Helpers ----------
+function parseDocType(row: Record<string, unknown>) {
+  return {
+    ...row,
+    regions: JSON.parse(String(row.regions)),
+    countries: JSON.parse(String(row.countries)),
+    fields: JSON.parse(String(row.fields)),
+  };
+}
+
+const fieldSchema = z.object({
+  name: z.string().min(1),
+  label: z.string().min(1),
+  type: z.enum(['text', 'textarea', 'select', 'date', 'number']),
+  required: z.boolean().optional().default(false),
+  placeholder: z.string().optional(),
+  help: z.string().optional(),
+  options: z.array(z.object({ label: z.string(), value: z.string() })).optional(),
+  default: z.string().optional(),
+});
+
+const docTypeSchema = z.object({
+  name: z.string().min(2),
+  slug: z
+    .string()
+    .min(2)
+    .regex(/^[a-z0-9-]+$/, 'Slug invalide (minuscules, chiffres, tirets)'),
+  description: z.string().default(''),
+  category: z.string().default('Administratif'),
+  icon: z.string().default('📄'),
+  regions: z.array(z.string()).default([]),
+  countries: z.array(z.string()).default([]),
+  credits_cost: z.number().min(0).default(3),
+  fields: z.array(fieldSchema).default([]),
+  system_prompt: z.string().default(''),
+  output_format: z.enum(['markdown', 'plain']).default('markdown'),
+  language: z.enum(['fr', 'en']).default('fr'),
+  writer_agent_id: z.number().int().nullable().optional(),
+  reviewer_agent_id: z.number().int().nullable().optional(),
+  localizer_agent_id: z.number().int().nullable().optional(),
+  is_active: z.boolean().optional().default(true),
+});
+
+// ---------- Document types ----------
+router.get('/document-types', (_req: Request, res: Response) => {
+  const rows = db.prepare('SELECT * FROM document_types ORDER BY id DESC').all() as Record<string, unknown>[];
+  res.json({ document_types: rows.map(parseDocType) });
+});
+
+router.post('/document-types', (req: Request, res: Response) => {
+  const parsed = docTypeSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Données invalides' });
+  const d = parsed.data;
+  if (db.prepare('SELECT id FROM document_types WHERE slug = ?').get(d.slug)) {
+    return res.status(409).json({ error: 'Ce slug existe déjà' });
+  }
+  const info = db
+    .prepare(
+      `INSERT INTO document_types (name, slug, description, category, icon, regions, countries, credits_cost, fields, system_prompt, output_format, language, writer_agent_id, reviewer_agent_id, localizer_agent_id, is_active)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+    )
+    .run(
+      d.name,
+      d.slug,
+      d.description,
+      d.category,
+      d.icon,
+      JSON.stringify(d.regions),
+      JSON.stringify(d.countries),
+      d.credits_cost,
+      JSON.stringify(d.fields),
+      d.system_prompt,
+      d.output_format,
+      d.language,
+      d.writer_agent_id ?? null,
+      d.reviewer_agent_id ?? null,
+      d.localizer_agent_id ?? null,
+      d.is_active ? 1 : 0
+    );
+  const row = db.prepare('SELECT * FROM document_types WHERE id = ?').get(Number(info.lastInsertRowid)) as Record<string, unknown>;
+  res.status(201).json({ document_type: parseDocType(row) });
+});
+
+router.patch('/document-types/:id', (req: Request, res: Response) => {
+  const id = Number(req.params.id);
+  if (!db.prepare('SELECT id FROM document_types WHERE id = ?').get(id)) return res.status(404).json({ error: 'Introuvable' });
+  const parsed = docTypeSchema.partial().safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Données invalides' });
+  const d = parsed.data;
+
+  const current = db.prepare('SELECT * FROM document_types WHERE id = ?').get(id) as Record<string, unknown>;
+  const merged = {
+    name: d.name ?? current.name,
+    slug: d.slug ?? current.slug,
+    description: d.description ?? current.description,
+    category: d.category ?? current.category,
+    icon: d.icon ?? current.icon,
+    regions: d.regions ?? JSON.parse(String(current.regions)),
+    countries: d.countries ?? JSON.parse(String(current.countries)),
+    credits_cost: d.credits_cost ?? current.credits_cost,
+    fields: d.fields ?? JSON.parse(String(current.fields)),
+    system_prompt: d.system_prompt ?? current.system_prompt,
+    output_format: d.output_format ?? current.output_format,
+    language: d.language ?? current.language,
+    writer_agent_id: d.writer_agent_id ?? current.writer_agent_id,
+    reviewer_agent_id: d.reviewer_agent_id ?? current.reviewer_agent_id,
+    localizer_agent_id: d.localizer_agent_id ?? current.localizer_agent_id,
+    is_active: d.is_active ?? Boolean(current.is_active),
+  };
+  db.prepare(
+    `UPDATE document_types SET name=?, slug=?, description=?, category=?, icon=?, regions=?, countries=?, credits_cost=?, fields=?, system_prompt=?, output_format=?, language=?, writer_agent_id=?, reviewer_agent_id=?, localizer_agent_id=?, is_active=? WHERE id=?`
+  ).run(
+    merged.name,
+    merged.slug,
+    merged.description,
+    merged.category,
+    merged.icon,
+    JSON.stringify(merged.regions),
+    JSON.stringify(merged.countries),
+    merged.credits_cost,
+    JSON.stringify(merged.fields),
+    merged.system_prompt,
+    merged.output_format,
+    merged.language,
+    merged.writer_agent_id ?? null,
+    merged.reviewer_agent_id ?? null,
+    merged.localizer_agent_id ?? null,
+    merged.is_active ? 1 : 0,
+    id
+  );
+  const row = db.prepare('SELECT * FROM document_types WHERE id = ?').get(id) as Record<string, unknown>;
+  res.json({ document_type: parseDocType(row) });
+});
+
+// ---------- Agents ----------
+const agentSchema = z.object({
+  name: z.string().min(2),
+  slug: z.string().min(2).regex(/^[a-z0-9-]+$/),
+  description: z.string().default(''),
+  role: z.enum(['writer', 'reviewer', 'localizer']).default('writer'),
+  system_prompt: z.string().min(20, 'Le prompt système doit être descriptif (au moins 20 caractères)'),
+  provider_id: z.number().int().nullable().optional(),
+  model: z.string().nullable().optional(),
+  temperature: z.number().min(0).max(2).default(0.7),
+  max_tokens: z.number().int().min(128).max(32000).default(2048),
+  is_active: z.boolean().optional().default(true),
+});
+
+router.get('/agents', (_req: Request, res: Response) => {
+  const rows = db
+    .prepare(
+      `SELECT a.*, p.name as provider_name, p.type as provider_type, p.default_model
+       FROM agents a LEFT JOIN providers p ON p.id = a.provider_id ORDER BY a.id DESC`
+    )
+    .all();
+  res.json({ agents: rows });
+});
+
+router.post('/agents', (req: Request, res: Response) => {
+  const parsed = agentSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Données invalides' });
+  const a = parsed.data;
+  if (db.prepare('SELECT id FROM agents WHERE slug = ?').get(a.slug)) return res.status(409).json({ error: 'Ce slug existe déjà' });
+  const info = db
+    .prepare('INSERT INTO agents (name, slug, description, role, system_prompt, provider_id, model, temperature, max_tokens, is_active) VALUES (?,?,?,?,?,?,?,?,?,?)')
+    .run(a.name, a.slug, a.description, a.role, a.system_prompt, a.provider_id ?? null, a.model ?? null, a.temperature, a.max_tokens, a.is_active ? 1 : 0);
+  res.status(201).json({ agent: db.prepare('SELECT * FROM agents WHERE id = ?').get(Number(info.lastInsertRowid)) });
+});
+
+router.patch('/agents/:id', (req: Request, res: Response) => {
+  const id = Number(req.params.id);
+  const current = db.prepare('SELECT * FROM agents WHERE id = ?').get(id) as Agent | undefined;
+  if (!current) return res.status(404).json({ error: 'Agent introuvable' });
+  const parsed = agentSchema.partial().safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Données invalides' });
+  const a = parsed.data;
+  db.prepare(
+    'UPDATE agents SET name=?, slug=?, description=?, role=?, system_prompt=?, provider_id=?, model=?, temperature=?, max_tokens=?, is_active=? WHERE id=?'
+  ).run(
+    a.name ?? current.name,
+    a.slug ?? current.slug,
+    a.description ?? current.description,
+    a.role ?? current.role,
+    a.system_prompt ?? current.system_prompt,
+    a.provider_id ?? current.provider_id,
+    a.model ?? current.model,
+    a.temperature ?? current.temperature,
+    a.max_tokens ?? current.max_tokens,
+    a.is_active !== undefined ? (a.is_active ? 1 : 0) : current.is_active,
+    id
+  );
+  res.json({ agent: db.prepare('SELECT * FROM agents WHERE id = ?').get(id) });
+});
+
+// ---------- Providers ----------
+const providerSchema = z.object({
+  name: z.string().min(2),
+  type: z.enum(['openai', 'anthropic']),
+  base_url: z.string().url().nullable().optional(),
+  api_key: z.string().default(''),
+  default_model: z.string().min(1),
+  is_active: z.boolean().optional().default(false),
+});
+
+router.get('/providers', (_req: Request, res: Response) => {
+  const rows = db
+    .prepare('SELECT id, name, type, base_url, default_model, is_active, created_at, CASE WHEN api_key = \'\' THEN 0 ELSE 1 END as has_key FROM providers ORDER BY id')
+    .all();
+  res.json({ providers: rows, model_suggestions: { openai: listAvailableModels('openai'), anthropic: listAvailableModels('anthropic') } });
+});
+
+router.post('/providers', (req: Request, res: Response) => {
+  const parsed = providerSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Données invalides' });
+  const p = parsed.data;
+  const info = db
+    .prepare('INSERT INTO providers (name, type, base_url, api_key, default_model, is_active) VALUES (?,?,?,?,?,?)')
+    .run(p.name, p.type, p.base_url ?? null, p.api_key, p.default_model, p.is_active ? 1 : 0);
+  res.status(201).json({ provider: db.prepare('SELECT * FROM providers WHERE id = ?').get(Number(info.lastInsertRowid)) });
+});
+
+router.patch('/providers/:id', (req: Request, res: Response) => {
+  const id = Number(req.params.id);
+  const current = db.prepare('SELECT * FROM providers WHERE id = ?').get(id) as { name: string; type: string; base_url: string | null; api_key: string; default_model: string; is_active: number } | undefined;
+  if (!current) return res.status(404).json({ error: 'Fournisseur introuvable' });
+  const parsed = providerSchema.partial().safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Données invalides' });
+  const p = parsed.data;
+  const apiKey = p.api_key !== undefined && p.api_key !== '' ? p.api_key : current.api_key;
+  db.prepare('UPDATE providers SET name=?, type=?, base_url=?, api_key=?, default_model=?, is_active=? WHERE id=?').run(
+    p.name ?? current.name,
+    p.type ?? current.type,
+    p.base_url !== undefined ? p.base_url : current.base_url,
+    apiKey,
+    p.default_model ?? current.default_model,
+    p.is_active !== undefined ? (p.is_active ? 1 : 0) : current.is_active,
+    id
+  );
+  res.json({ provider: db.prepare('SELECT id, name, type, base_url, default_model, is_active, created_at FROM providers WHERE id = ?').get(id) });
+});
+
+// ---------- Credit packages ----------
+const packageSchema = z.object({
+  name: z.string().min(2),
+  description: z.string().default(''),
+  credits: z.number().min(1),
+  price: z.number().min(0),
+  badge: z.string().nullable().optional(),
+  is_active: z.boolean().optional().default(true),
+});
+
+router.get('/packages', (_req: Request, res: Response) => {
+  res.json({ packages: db.prepare('SELECT * FROM credit_packages ORDER BY credits ASC').all() });
+});
+
+router.post('/packages', (req: Request, res: Response) => {
+  const parsed = packageSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Données invalides' });
+  const p = parsed.data;
+  const info = db
+    .prepare('INSERT INTO credit_packages (name, description, credits, price, badge, is_active) VALUES (?,?,?,?,?,?)')
+    .run(p.name, p.description, p.credits, p.price, p.badge ?? null, p.is_active ? 1 : 0);
+  res.status(201).json({ package: db.prepare('SELECT * FROM credit_packages WHERE id = ?').get(Number(info.lastInsertRowid)) });
+});
+
+router.patch('/packages/:id', (req: Request, res: Response) => {
+  const id = Number(req.params.id);
+  const current = db.prepare('SELECT * FROM credit_packages WHERE id = ?').get(id) as { name: string; description: string; credits: number; price: number; badge: string | null; is_active: number } | undefined;
+  if (!current) return res.status(404).json({ error: 'Package introuvable' });
+  const parsed = packageSchema.partial().safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Données invalides' });
+  const p = parsed.data;
+  db.prepare('UPDATE credit_packages SET name=?, description=?, credits=?, price=?, badge=?, is_active=? WHERE id=?').run(
+    p.name ?? current.name,
+    p.description ?? current.description,
+    p.credits ?? current.credits,
+    p.price ?? current.price,
+    p.badge !== undefined ? p.badge : current.badge,
+    p.is_active !== undefined ? (p.is_active ? 1 : 0) : current.is_active,
+    id
+  );
+  res.json({ package: db.prepare('SELECT * FROM credit_packages WHERE id = ?').get(id) });
+});
+
+// ---------- Currencies ----------
+const currencySchema = z.object({
+  code: z.string().min(3).max(8).transform((s) => s.toUpperCase()),
+  name: z.string().min(2),
+  symbol: z.string().min(1).max(12),
+  position: z.enum(['before', 'after']).default('before'),
+  decimal_digits: z.number().int().min(0).max(4).default(2),
+  is_active: z.boolean().optional().default(true),
+});
+
+router.get('/currencies', (_req: Request, res: Response) => {
+  res.json({ currencies: listCurrencies() });
+});
+
+router.post('/currencies', (req: Request, res: Response) => {
+  const parsed = currencySchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Données invalides' });
+  const c = parsed.data;
+  if (db.prepare('SELECT code FROM currencies WHERE code = ?').get(c.code)) {
+    return res.status(409).json({ error: 'Ce code de devise existe déjà' });
+  }
+  db.prepare('INSERT INTO currencies (code, name, symbol, position, decimal_digits, is_active) VALUES (?,?,?,?,?,?)').run(
+    c.code,
+    c.name,
+    c.symbol,
+    c.position,
+    c.decimal_digits,
+    c.is_active ? 1 : 0
+  );
+  const row = db.prepare('SELECT * FROM currencies WHERE code = ?').get(c.code) as Currency;
+  res.status(201).json({ currency: { ...row, is_active: Boolean(row.is_active) } });
+});
+
+router.patch('/currencies/:code', (req: Request, res: Response) => {
+  const code = String(req.params.code).toUpperCase();
+  const current = db.prepare('SELECT * FROM currencies WHERE code = ?').get(code) as Currency | undefined;
+  if (!current) return res.status(404).json({ error: 'Devise introuvable' });
+  const parsed = currencySchema
+    .omit({ code: true })
+    .partial()
+    .safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Données invalides' });
+  const c = parsed.data;
+  db.prepare('UPDATE currencies SET name=?, symbol=?, position=?, decimal_digits=?, is_active=? WHERE code=?').run(
+    c.name ?? current.name,
+    c.symbol ?? current.symbol,
+    c.position ?? current.position,
+    c.decimal_digits ?? current.decimal_digits,
+    c.is_active !== undefined ? (c.is_active ? 1 : 0) : current.is_active,
+    code
+  );
+  const row = db.prepare('SELECT * FROM currencies WHERE code = ?').get(code) as Currency;
+  res.json({ currency: { ...row, is_active: Boolean(row.is_active) } });
+});
+
+// ---------- Settings ----------
+router.get('/settings', (_req: Request, res: Response) => {
+  const settings = getSettings();
+  res.json({ settings, regions: REGIONS, currencies: listCurrencies() });
+});
+
+router.patch('/settings', (req: Request, res: Response) => {
+  const parsed = z
+    .object({
+      site_name: z.string().min(2).optional(),
+      site_tagline: z.string().optional(),
+      currency: z.string().min(3).max(8).optional(),
+      registration_bonus_credits: z.number().min(0).optional(),
+      min_credits_for_generation: z.number().min(0).optional(),
+      default_provider_id: z.number().int().nullable().optional(),
+      default_writer_agent_id: z.number().int().nullable().optional(),
+      default_reviewer_agent_id: z.number().int().nullable().optional(),
+      pricing_tiers: z.array(z.object({ min_credits: z.number().min(0), unit_price: z.number().min(0) })).optional(),
+    })
+    .safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Données invalides' });
+  const s = parsed.data;
+  if (s.site_name !== undefined) setSetting('site_name', s.site_name);
+  if (s.site_tagline !== undefined) setSetting('site_tagline', s.site_tagline);
+  if (s.currency !== undefined) {
+    if (!db.prepare('SELECT code FROM currencies WHERE code = ?').get(s.currency.toUpperCase())) {
+      return res.status(400).json({ error: 'Code de devise inconnu. Ajoutez d’abord la devise dans « Devises ».' });
+    }
+    setSetting('currency', s.currency.toUpperCase());
+  }
+  if (s.registration_bonus_credits !== undefined) setSetting('registration_bonus_credits', String(s.registration_bonus_credits));
+  if (s.min_credits_for_generation !== undefined) setSetting('min_credits_for_generation', String(s.min_credits_for_generation));
+  if (s.default_provider_id !== undefined) setSetting('default_provider_id', String(s.default_provider_id ?? ''));
+  if (s.default_writer_agent_id !== undefined) setSetting('default_writer_agent_id', String(s.default_writer_agent_id ?? ''));
+  if (s.default_reviewer_agent_id !== undefined) setSetting('default_reviewer_agent_id', String(s.default_reviewer_agent_id ?? ''));
+  if (s.pricing_tiers !== undefined) setSetting('pricing_tiers', JSON.stringify(s.pricing_tiers));
+  res.json({ settings: getSettings() });
+});
+
+// ---------- Overview ----------
+router.get('/overview', (_req: Request, res: Response) => {
+  const users = (db.prepare('SELECT COUNT(*) as c FROM users').get() as { c: number }).c;
+  const docs = (db.prepare('SELECT COUNT(*) as c FROM documents').get() as { c: number }).c;
+  const generated = (db.prepare("SELECT COUNT(*) as c FROM documents WHERE status = 'generated'").get() as { c: number }).c;
+  const creditsTotal = (db.prepare('SELECT COALESCE(SUM(credits),0) as c FROM users').get() as { c: number }).c;
+  const creditsSpent = (db.prepare("SELECT COALESCE(SUM(credits_charged),0) as c FROM documents WHERE status = 'generated'").get() as { c: number }).c;
+  const purchases = (db.prepare("SELECT COALESCE(SUM(amount),0) as c FROM transactions WHERE type = 'purchase'").get() as { c: number }).c;
+  const docTypes = (db.prepare('SELECT COUNT(*) as c FROM document_types WHERE is_active = 1').get() as { c: number }).c;
+  const providers = (db.prepare('SELECT COUNT(*) as c FROM providers WHERE is_active = 1').get() as { c: number }).c;
+  const recentDocs = db
+    .prepare(
+      `SELECT d.id, d.title, d.status, d.created_at, u.name as user_name, dt.name as type_name
+       FROM documents d JOIN users u ON u.id = d.user_id JOIN document_types dt ON dt.id = d.document_type_id
+       ORDER BY d.id DESC LIMIT 10`
+    )
+    .all();
+  const recentTx = db.prepare('SELECT t.*, u.name as user_name FROM transactions t JOIN users u ON u.id = t.user_id ORDER BY t.id DESC LIMIT 10').all();
+  res.json({
+    stats: { users, docs, generated, creditsTotal, creditsSpent, purchases, docTypes, providers },
+    recent_documents: recentDocs,
+    recent_transactions: recentTx,
+  });
+});
+
+export default router;

@@ -1,0 +1,251 @@
+import { Router, type Request, type Response } from 'express';
+import { z } from 'zod';
+import { db } from '../db.js';
+import { requireAuth } from '../middleware/auth.js';
+import type { DocumentType, Document as DocRecord } from '../types.js';
+import { getSettings } from '../services/settings.js';
+import { hasSufficientCredits, debitUser, refundUser } from '../services/credits.js';
+import { mergeProfileFromDocument } from '../services/profile.js';
+import { runAgentPipeline, extractTitle, type GenerationContext } from '../services/generator.js';
+import { toMarkdown, toHtml, toDocxBuffer, toPdfBuffer } from '../services/export.js';
+
+const router = Router();
+
+function getDocType(id: number): DocumentType | null {
+  const row = db.prepare('SELECT * FROM document_types WHERE id = ?').get(id) as DocumentType | undefined;
+  if (!row) return null;
+  return {
+    ...row,
+    regions: JSON.parse(row.regions as unknown as string),
+    countries: JSON.parse(row.countries as unknown as string),
+    fields: JSON.parse(row.fields as unknown as string),
+  };
+}
+
+function loadDoc(id: number, userId: number): DocRecord | null {
+  const row = db.prepare('SELECT * FROM documents WHERE id = ?').get(id) as DocRecord | undefined;
+  if (!row || row.user_id !== userId) return null;
+  return { ...row, data: JSON.parse(row.data as unknown as string) };
+}
+
+router.get('/', requireAuth, (req: Request, res: Response) => {
+  const { userId } = req as Request & { userId: number };
+  const rows = db
+    .prepare(
+      `SELECT d.id, d.title, d.status, d.country, d.region, d.language, d.credits_charged, d.created_at, d.updated_at,
+              dt.name as type_name, dt.icon as type_icon, dt.slug as type_slug
+       FROM documents d LEFT JOIN document_types dt ON dt.id = d.document_type_id
+       WHERE d.user_id = ? ORDER BY d.id DESC`
+    )
+    .all(userId);
+  res.json({ documents: rows });
+});
+
+router.post('/', requireAuth, (req: Request, res: Response) => {
+  const { userId } = req as Request & { userId: number };
+  const body = z
+    .object({
+      document_type_id: z.number().int().positive(),
+      country: z.string().nullable().optional(),
+      region: z.string().nullable().optional(),
+      data: z.record(z.unknown()).optional(),
+      language: z.enum(['fr', 'en']).default('fr'),
+    })
+    .safeParse(req.body);
+  if (!body.success) return res.status(400).json({ error: body.error.issues[0]?.message ?? 'Données invalides' });
+  const { document_type_id, country, region, data = {}, language } = body.data;
+
+  const docType = getDocType(document_type_id);
+  if (!docType || !docType.is_active) return res.status(404).json({ error: 'Type de document introuvable' });
+
+  const title = `Draft — ${docType.name}`;
+  const info = db
+    .prepare(
+      `INSERT INTO documents (user_id, document_type_id, title, country, region, data, status, language)
+       VALUES (?,?,?,?,?,?, 'draft', ?)`
+    )
+    .run(userId, document_type_id, title, country ?? null, region ?? null, JSON.stringify(data), language);
+
+  mergeProfileFromDocument(userId, docType, data as Record<string, unknown>);
+
+  const doc = loadDoc(Number(info.lastInsertRowid), userId);
+  return res.status(201).json({ document: doc });
+});
+
+router.get('/:id', requireAuth, (req: Request, res: Response) => {
+  const { userId } = req as Request & { userId: number };
+  const doc = loadDoc(Number(req.params.id), userId);
+  if (!doc) return res.status(404).json({ error: 'Document introuvable' });
+  const docType = getDocType(doc.document_type_id);
+  res.json({ document: doc, document_type: docType });
+});
+
+router.patch('/:id', requireAuth, (req: Request, res: Response) => {
+  const { userId } = req as Request & { userId: number };
+  const doc = loadDoc(Number(req.params.id), userId);
+  if (!doc) return res.status(404).json({ error: 'Document introuvable' });
+  if (doc.status === 'generating') return res.status(409).json({ error: 'Document en cours de génération' });
+  const patch = z
+    .object({ data: z.record(z.unknown()).optional(), title: z.string().max(200).optional(), country: z.string().nullable().optional(), region: z.string().nullable().optional() })
+    .safeParse(req.body);
+  if (!patch.success) return res.status(400).json({ error: patch.error.issues[0]?.message ?? 'Données invalides' });
+
+  const current = db.prepare('SELECT * FROM documents WHERE id = ?').get(doc.id) as DocRecord;
+  const next = {
+    data: patch.data.data ?? JSON.parse(current.data as unknown as string),
+    title: patch.data.title ?? current.title,
+    country: patch.data.country !== undefined ? patch.data.country : current.country,
+    region: patch.data.region !== undefined ? patch.data.region : current.region,
+  };
+  db.prepare('UPDATE documents SET data = ?, title = ?, country = ?, region = ?, updated_at = datetime(\'now\') WHERE id = ?').run(
+    JSON.stringify(next.data),
+    next.title,
+    next.country,
+    next.region,
+    doc.id
+  );
+  if (patch.data.data) {
+    const docType = getDocType(doc.document_type_id);
+    if (docType) mergeProfileFromDocument(userId, docType, patch.data.data as Record<string, unknown>);
+  }
+  const updated = loadDoc(doc.id, userId);
+  res.json({ document: updated });
+});
+
+router.delete('/:id', requireAuth, (req: Request, res: Response) => {
+  const { userId } = req as Request & { userId: number };
+  const doc = loadDoc(Number(req.params.id), userId);
+  if (!doc) return res.status(404).json({ error: 'Document introuvable' });
+  db.prepare('DELETE FROM documents WHERE id = ?').run(doc.id);
+  res.json({ ok: true });
+});
+
+router.post('/:id/generate', requireAuth, async (req: Request, res: Response) => {
+  const { userId } = req as Request & { userId: number };
+  const docId = Number(req.params.id);
+  const doc = loadDoc(docId, userId);
+  if (!doc) return res.status(404).json({ error: 'Document introuvable' });
+  if (doc.status === 'generating') return res.status(409).json({ error: 'Document en cours de génération' });
+
+  const docType = getDocType(doc.document_type_id);
+  if (!docType || !docType.is_active) return res.status(404).json({ error: 'Type de document introuvable ou désactivé' });
+
+  const settings = getSettings();
+  const cost = docType.credits_cost;
+  if (!hasSufficientCredits(userId, Math.max(settings.min_credits_for_generation, cost))) {
+    return res.status(402).json({ error: 'Crédits insuffisants. Rechargez votre compte depuis la page Tarifs.' });
+  }
+
+  db.prepare('UPDATE documents SET status = \'generating\', error = NULL, updated_at = datetime(\'now\') WHERE id = ?').run(docId);
+  debitUser(userId, cost, `Génération « ${docType.name} » (document #${docId})`);
+
+  const context: GenerationContext = {
+    type: docType,
+    data: doc.data as Record<string, unknown>,
+    country: doc.country,
+    region: doc.region,
+    language: doc.language,
+  };
+
+  try {
+    const { content, trace } = await runAgentPipeline(context);
+    const title = extractTitle(content, docType.name);
+    db.prepare('UPDATE documents SET status = \'generated\', content = ?, title = ?, credits_charged = ?, updated_at = datetime(\'now\') WHERE id = ?').run(
+      content,
+      title,
+      cost,
+      docId
+    );
+    const updated = loadDoc(docId, userId);
+    res.json({ document: updated, trace, credits_charged: cost });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    db.prepare('UPDATE documents SET status = \'error\', error = ?, updated_at = datetime(\'now\') WHERE id = ?').run(message, docId);
+    refundUser(userId, cost, `Remboursement suite à l'échec de génération « ${docType.name} » (document #${docId})`);
+    const status = (err as { status?: number }).status ?? 500;
+    res.status(status).json({ error: message });
+  }
+});
+
+router.get('/:id/export', requireAuth, async (req: Request, res: Response) => {
+  const { userId } = req as Request & { userId: number };
+  const doc = loadDoc(Number(req.params.id), userId);
+  if (!doc) return res.status(404).json({ error: 'Document introuvable' });
+  if (doc.status !== 'generated' || !doc.content) return res.status(409).json({ error: 'Document non généré' });
+
+  const format = String(req.query.format ?? 'markdown');
+  const docType = getDocType(doc.document_type_id);
+  const user = db.prepare('SELECT id, name, email, role, credits FROM users WHERE id = ?').get(userId) as {
+    id: number;
+    name: string;
+    email: string;
+    role: string;
+    credits: number;
+  };
+  const site = { site_name: getSiteName() };
+
+  const basename = slugify(doc.title || docType?.name || 'document');
+  const date = new Date().toISOString().slice(0, 10);
+
+  if (format === 'html') {
+    const html = toHtml(doc, docType ?? fallbackDocType(), user, site);
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${basename}-${date}.html"`);
+    return res.send(html);
+  }
+  if (format === 'docx') {
+    const buffer = await toDocxBuffer(doc);
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    res.setHeader('Content-Disposition', `attachment; filename="${basename}-${date}.docx"`);
+    return res.send(buffer);
+  }
+  if (format === 'pdf') {
+    const buffer = await toPdfBuffer(doc, docType ?? fallbackDocType(), user, site);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${basename}-${date}.pdf"`);
+    return res.send(buffer);
+  }
+  res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${basename}-${date}.md"`);
+  res.send(toMarkdown(doc));
+});
+
+function getSiteName(): string {
+  const row = db.prepare('SELECT value FROM settings WHERE key = \'site_name\'').get() as { value: string } | undefined;
+  return row?.value ?? 'AfroDocs';
+}
+
+function fallbackDocType(): DocumentType {
+  return {
+    id: 0,
+    name: 'Document',
+    slug: 'document',
+    description: '',
+    category: '',
+    icon: '📄',
+    regions: [],
+    countries: [],
+    credits_cost: 0,
+    fields: [],
+    system_prompt: '',
+    output_format: 'markdown',
+    language: 'fr',
+    writer_agent_id: null,
+    reviewer_agent_id: null,
+    localizer_agent_id: null,
+    is_active: true,
+    created_at: '',
+  };
+}
+
+function slugify(s: string): string {
+  return s
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60) || 'document';
+}
+
+export default router;

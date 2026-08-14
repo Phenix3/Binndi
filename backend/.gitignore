@@ -1,0 +1,13 @@
+# Build TypeScript
+dist/
+
+# Base de données SQLite locale
+data/*.db
+data/*.db-shm
+data/*.db-wal
+data/*.db-journal
+
+# Environnement
+.env
+.env.*
+!.env.example

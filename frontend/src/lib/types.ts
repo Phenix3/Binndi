@@ -1,0 +1,166 @@
+export type Role = 'admin' | 'user';
+
+export interface User {
+  id: number;
+  email: string;
+  name: string;
+  role: Role;
+  credits: number;
+  is_active: boolean;
+  created_at: string;
+  last_login_at: string | null;
+  profile?: Record<string, string>;
+}
+
+export interface Currency {
+  code: string;
+  name: string;
+  symbol: string;
+  position: 'before' | 'after';
+  decimal_digits: number;
+  is_active: boolean;
+}
+
+export interface Settings {
+  site_name: string;
+  site_tagline: string;
+  default_provider_id: number | null;
+  default_writer_agent_id: number | null;
+  default_reviewer_agent_id: number | null;
+  registration_bonus_credits: number;
+  min_credits_for_generation: number;
+  currency: string;
+  currency_info: Currency | null;
+  pricing_tiers: { min_credits: number; unit_price: number }[];
+}
+
+export interface PublicConfig {
+  site_name: string;
+  site_tagline: string;
+  currency: string;
+  currency_info: Currency | null;
+  registration_bonus_credits: number;
+  pricing_tiers: { min_credits: number; unit_price: number }[];
+}
+
+export interface Region {
+  code: string;
+  name: string;
+  description: string;
+}
+
+export interface Country {
+  name: string;
+  region: string;
+  language: string;
+  currency_code: string;
+  currency?: Currency | null;
+}
+
+export type FieldType = 'text' | 'textarea' | 'select' | 'date' | 'number';
+
+export interface FieldConfig {
+  name: string;
+  label: string;
+  type: FieldType;
+  required: boolean;
+  placeholder?: string;
+  help?: string;
+  options?: { label: string; value: string }[];
+  default?: string;
+}
+
+export interface DocumentType {
+  id: number;
+  name: string;
+  slug: string;
+  description: string;
+  category: string;
+  icon: string;
+  regions: string[];
+  countries: string[];
+  credits_cost: number;
+  fields: FieldConfig[];
+  language: string;
+  is_active: boolean;
+}
+
+export type DocStatus = 'draft' | 'generating' | 'generated' | 'error';
+
+export interface Document {
+  id: number;
+  user_id: number;
+  document_type_id: number;
+  title: string;
+  country: string | null;
+  region: string | null;
+  data: Record<string, unknown>;
+  status: DocStatus;
+  content: string | null;
+  language: string;
+  credits_charged: number;
+  error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DocumentListItem {
+  id: number;
+  title: string;
+  status: DocStatus;
+  country: string | null;
+  region: string | null;
+  language: string;
+  credits_charged: number;
+  created_at: string;
+  updated_at: string;
+  type_name: string;
+  type_icon: string;
+  type_slug: string;
+}
+
+export interface Agent {
+  id: number;
+  name: string;
+  slug: string;
+  description: string;
+  role: 'writer' | 'reviewer' | 'localizer';
+  system_prompt: string;
+  provider_id: number | null;
+  model: string | null;
+  temperature: number;
+  max_tokens: number;
+  is_active: boolean;
+  provider_name?: string | null;
+}
+
+export interface Provider {
+  id: number;
+  name: string;
+  type: 'openai' | 'anthropic';
+  base_url: string | null;
+  default_model: string;
+  is_active: boolean;
+  created_at: string;
+  has_key?: number;
+}
+
+export interface CreditPackage {
+  id: number;
+  name: string;
+  description: string;
+  credits: number;
+  price: number;
+  badge: string | null;
+  is_active: boolean;
+}
+
+export interface Transaction {
+  id: number;
+  user_id: number;
+  amount: number;
+  type: 'purchase' | 'charge' | 'refund' | 'bonus';
+  reference: string | null;
+  description: string;
+  created_at: string;
+}

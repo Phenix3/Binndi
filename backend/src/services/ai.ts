@@ -1,0 +1,100 @@
+import OpenAI from 'openai';
+import Anthropic from '@anthropic-ai/sdk';
+import { db } from '../db.js';
+import type { Provider } from '../types.js';
+import { getSetting } from './settings.js';
+
+export class AiError extends Error {
+  status = 502;
+  constructor(message: string) {
+    super(message);
+    this.name = 'AiError';
+  }
+}
+
+export function getProvider(id: number | null): Provider | null {
+  const effectiveId = id ?? Number(getSetting('default_provider_id'));
+  if (!effectiveId) return null;
+  const row = db.prepare('SELECT * FROM providers WHERE id = ?').get(effectiveId) as Provider | undefined;
+  return row && row.is_active ? row : null;
+}
+
+export function getActiveProviders(): Provider[] {
+  return db.prepare('SELECT * FROM providers WHERE is_active = 1 ORDER BY id').all() as Provider[];
+}
+
+export interface GenerateOptions {
+  system: string;
+  user: string;
+  temperature?: number;
+  maxTokens?: number;
+  model?: string | null;
+}
+
+export async function generateText(provider: Provider, opts: GenerateOptions): Promise<string> {
+  const model = opts.model || provider.default_model;
+  const temperature = opts.temperature ?? 0.7;
+  const maxTokens = opts.maxTokens ?? 2048;
+
+  if (!provider.api_key) {
+    throw new AiError(
+      `Le fournisseur « ${provider.name} » n'a pas de clé API configurée. Renseignez-la depuis l'espace administrateur.`
+    );
+  }
+
+  try {
+    if (provider.type === 'anthropic') {
+      const client = new Anthropic({ apiKey: provider.api_key });
+      const msg = await client.messages.create({
+        model,
+        max_tokens: maxTokens,
+        temperature,
+        system: opts.system,
+        messages: [{ role: 'user', content: opts.user }],
+      });
+      return msg.content
+        .map((block) => (block.type === 'text' ? block.text : ''))
+        .join('')
+        .trim();
+    }
+
+    // OpenAI-compatible (OpenAI, Azure, DeepSeek, Groq, Mistral, Ollama...)
+    const client = new OpenAI({
+      apiKey: provider.api_key,
+      baseURL: provider.base_url || 'https://api.openai.com/v1',
+    });
+    const completion = await client.chat.completions.create({
+      model,
+      temperature,
+      max_tokens: maxTokens,
+      messages: [
+        { role: 'system', content: opts.system },
+        { role: 'user', content: opts.user },
+      ],
+    });
+    const content = completion.choices[0]?.message?.content;
+    if (!content) throw new AiError('L’IA a renvoyé une réponse vide.');
+    return content.trim();
+  } catch (err) {
+    if (err instanceof AiError) throw err;
+    const message = err instanceof Error ? err.message : String(err);
+    throw new AiError(`Erreur du fournisseur IA « ${provider.name} » (${model}) : ${message.slice(0, 500)}`);
+  }
+}
+
+export function listAvailableModels(providerType: 'openai' | 'anthropic'): string[] {
+  const common: Record<string, string[]> = {
+    openai: [
+      'gpt-4o-mini',
+      'gpt-4o',
+      'gpt-4-turbo',
+      'gpt-3.5-turbo',
+      'deepseek-chat',
+      'deepseek-reasoner',
+      'llama-3.1-8b-instant',
+      'mixtral-8x7b-32768',
+    ],
+    anthropic: ['claude-3-5-haiku-latest', 'claude-3-5-sonnet-latest', 'claude-3-haiku-latest', 'claude-3-opus-latest'],
+  };
+  return common[providerType] ?? [];
+}

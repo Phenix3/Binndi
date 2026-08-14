@@ -1,0 +1,194 @@
+# AGENT.md — Guide pour agents IA travaillant sur AfroDocs
+
+Ce fichier décrit l'architecture, les conventions et les flux de travail du projet **AfroDocs** (générateur de documents administratifs par IA pour les pays africains). Lisez-le avant toute modification.
+
+## Vue d'ensemble
+
+AfroDocs permet de générer des documents administratifs (lettres de motivation, demandes de congé, réclamations, attestations…) via une **chaîne d'agents IA** (rédacteur → adaptateur régional → correcteur). Les types de documents, les agents, les fournisseurs IA et la tarification sont **configurables depuis l'espace administrateur** sans toucher au code.
+
+Le projet est un monorepo npm simple avec deux sous-projets indépendants :
+
+| Dossier | Rôle | Stack |
+|---|---|---|
+| `backend/` | API REST | Express 4 + TypeScript (ESM, `NodeNext`) + SQLite (`better-sqlite3`) + Zod |
+| `frontend/` | SPA | React 18 + Vite 5 + TypeScript + Tailwind CSS 3 + react-router-dom 6 + i18next |
+
+Langue principale du code et des messages : **français** (erreurs API, messages UI, commentaires). La langue de l'interface est `fr` par défaut, `en` en second.
+
+## Démarrage rapide
+
+Prérequis : Node.js ≥ 18, npm (le projet utilise aussi `pnpm-lock.yaml` à la racine mais `package-lock.json` est présent ; utilisez **npm**, c'est ce que les scripts racine utilisent).
+
+```bash
+npm run install:all   # installe backend/ et frontend/
+npm run dev           # lance l'API (3001) + le frontend (5173) via concurrently
+```
+
+Autres scripts racine : `npm run build`, `npm start` (API seule), `npm run lint`.
+
+- Frontend : http://localhost:5173 (proxy `/api` → http://localhost:3001)
+- API : http://localhost:3001 — health check : `GET /api/health`
+
+### Vérification des changements
+
+Il n'y a **pas de suite de tests** dans le projet. La vérification se fait par typecheck :
+
+```bash
+npm --prefix backend run typecheck    # = tsc --noEmit
+npm --prefix frontend run lint        # = tsc --noEmit (avec noUnusedLocals/noUnusedParameters)
+npm --prefix backend run build        # compile vers backend/dist
+npm --prefix frontend run build       # build Vite
+```
+
+Le backend applique `tsc` sur `src/**/*` avec `strict: true` ; le frontend a `noUnusedLocals` et `noUnusedParameters` actifs — tout import ou variable inutilisée casse le typecheck.
+
+## Compte administrateur par défaut
+
+Créé automatiquement au premier démarrage (voir `backend/src/data/seed.ts`) :
+
+- **E-mail** : `admin@afrodocs.africa`
+- **Mot de passe** : `Admin@2026!`
+
+## Structure du backend (`backend/src/`)
+
+```
+src/
+├── index.ts            # Point d'entrée : Express, helmet, cors, montage des routes, seed()
+├── config.ts           # Variables d'environnement (PORT, DB_PATH, JWT_SECRET, ADMIN_*…)
+├── db.ts               # Connexion better-sqlite3 (WAL, foreign_keys ON) + schéma DDL + migrations légères
+├── types.ts            # Types partagés (User, Document, Agent, Provider, DocumentType, Settings…)
+├── data/
+│   ├── countries.ts    # Catalogue 5 régions + 45 pays (name, region, language, currency_code)
+│   ├── currencies.ts   # Catalogue des devises
+│   ├── seed.ts         # Seed idempotent : admin, providers, agents, document types, packs, settings, devises
+│   ├── seedAgents.ts   # 4 agents préchargés (rédacteur, correcteur, adaptateur régional, rédacteur juridique)
+│   └── seedDocumentTypes.ts  # Types de documents préchargés (champs, prompts, agents liés)
+├── middleware/
+│   └── auth.ts         # signToken, requireAuth, requireAdmin, optionalAuth, getAuth (JWT Bearer)
+├── routes/
+│   ├── auth.ts         # register, login, me, profile (GET/PUT), config public
+│   ├── catalog.ts      # regions, countries, document-types (publics), agents, packages, pricing, dashboard
+│   ├── documents.ts    # CRUD documents + generate + export (markdown|html|docx|pdf)
+│   ├── credits.ts      # purchase (simulation), transactions
+│   ├── users.ts        # Admin : CRUD utilisateurs (sous /api/admin/users)
+│   └── admin.ts        # Admin : document-types, agents, providers, packages, currencies, settings, overview
+└── services/
+    ├── ai.ts           # Client OpenAI-compatible + Anthropic, generateText, AiError, listAvailableModels
+    ├── generator.ts    # Pipeline d'agents (writer → localizer → reviewer), renderTemplate, extractTitle
+    ├── credits.ts      # getBalance, creditUser, debitUser, refundUser, hasSufficientCredits
+    ├── export.ts       # toMarkdown, toHtml, toDocxBuffer (docx), toPdfBuffer (pdfkit)
+    ├── profile.ts      # Profil utilisateur réutilisable (champs personnels pré-remplis)
+    └── settings.ts     # getSetting/setSetting (table key/value), getSettings, devises, tarification par paliers
+```
+
+### Conventions backend à respecter
+
+- **ESM strict** (`"type": "module"`, `module: NodeNext`) : les imports relatifs **doivent** porter l'extension `.js` même si le fichier source est `.ts` (ex. `import { config } from './config.js'`). Ne pas l'oublier.
+- **SQLite** : `better-sqlite3` est synchrone, pas de `async` pour les requêtes. Utiliser les requêtes préparées. Les colonnes JSON (`fields`, `regions`, `countries`, `data`, `profile`) sont stockées en texte et parsées à la lecture (`JSON.parse`).
+- **Validation** : toutes les entrées passent par **Zod** (`z.object(...).safeParse(req.body)`), première erreur renvoyée en `400` avec `{ error: message }`.
+- **Réponses d'erreur** : toujours `{ error: string }`, en français. Statuts utilisés : `400` invalide, `401` non authentifié, `403` interdit, `404` introuvable, `409` conflit/état, `402` crédits insuffisants, `500` erreur interne, `502` erreur fournisseur IA (`AiError.status = 502`).
+- **Auth** : `requireAuth` injecte `userId` et `role` sur la requête (`req as Request & AuthenticatedRequest`). `requireAdmin` se place après `requireAuth`. Les routes admin (`users.ts`, `admin.ts`) appliquent `router.use(requireAuth, requireAdmin)`.
+- **Transactions SQL** : utiliser `db.transaction(...)` pour les opérations atomiques (crédits, inscription).
+- **Seed idempotent** : `seed()` est appelé au démarrage dans `index.ts` ; chaque bloc ne s'exécute que si la table est vide. Ne jamais supprimer les données utilisateur.
+
+### Base de données (schéma clé)
+
+Tables : `users`, `providers`, `agents`, `document_types`, `documents`, `credit_packages`, `transactions`, `settings` (key/value), `currencies`.
+
+- `documents.status` : `draft` → `generating` → `generated` | `error`.
+- Rôles d'agents : `writer` (rédacteur), `reviewer` (correcteur), `localizer` (adaptateur régional).
+- Types de fournisseurs : `openai` (compatible : OpenAI, DeepSeek, Groq, Mistral, Ollama…) ou `anthropic`.
+- Migrations : `db.ts` applique des `ALTER TABLE` conditionnels via `columnExists` (ex. `users.profile`).
+
+### Pipeline de génération (`services/generator.ts`)
+
+1. Vérification des crédits (`hasSufficientCredits`) puis débit (`debitUser`).
+2. Statut passé à `generating`, appel de `runAgentPipeline` :
+   - **writer** (obligatoire) reçoit `system_prompt` du type + données utilisateur + contexte géographique ;
+   - **localizer** (si pays renseigné, différent du writer) adapte ;
+   - **reviewer** (si différent du writer) corrige.
+   - Dédoublonnage des agents déjà utilisés dans la chaîne.
+3. Succès → statut `generated`, contenu + titre extrait du premier heading (`extractTitle`), `credits_charged` = coût du type.
+4. Échec → statut `error`, message stocké, **remboursement automatique** (`refundUser`).
+
+### Export (`services/export.ts`)
+
+Formats : `markdown`, `html` (convertisseur maison), `docx` (lib `docx`), `pdf` (lib `pdfkit`, avec en-tête/pied de page). Le routeur `GET /api/documents/:id/export?format=...` fixe `Content-Disposition: attachment`.
+
+## Structure du frontend (`frontend/src/`)
+
+```
+src/
+├── main.tsx           # Bootstrap : BrowserRouter + AuthProvider + ToastProvider + i18n
+├── App.tsx            # Routes + Protected (auth/admin) + Shell (Navbar/Footer)
+├── i18n.ts            # i18next fr/en, persistance localStorage 'afrodocs-lang'
+├── locales/           # fr.json, en.json (traductions UI)
+├── lib/
+│   ├── api.ts         # Client fetch : getToken/setToken, ApiError, api.get/post/put/patch/del, downloadFile
+│   ├── store.tsx      # AuthContext : user, settings, publicConfig, login/register/logout/refreshUser
+│   ├── money.ts       # formatMoney / formatUnitPrice (position de la devise, décimales)
+│   ├── trDb.ts        # Traduction des données venant de la DB (voir ci-dessous)
+│   └── types.ts       # Types partagés (miroir du backend)
+├── components/
+│   ├── Layout.tsx     # Navbar, Footer
+│   ├── Markdown.tsx   # Rendu Markdown sécurisé (aucun HTML brut)
+│   └── ui/            # Button, Field, LangSwitcher, Modal, Toast
+├── pages/
+│   ├── Landing.tsx, Login.tsx, Register.tsx, Pricing.tsx
+│   ├── Dashboard.tsx, Documents.tsx, DocumentWizard.tsx, DocumentView.tsx, Profile.tsx
+│   └── admin/         # AdminOverview, AdminUsers, AdminDocTypes, AdminAgents, AdminProviders,
+│                      # AdminPackages, AdminCurrencies, AdminSettings, AdminLayout, constants.ts
+└── styles/            # index.css (Tailwind + thème)
+```
+
+### Conventions frontend à respecter
+
+- **Import sans extension** : `import App from './App'` (pas de `.tsx`/`.js`). `moduleResolution: bundler` + `allowImportingTsExtensions`.
+- **Routes** (voir `App.tsx`) : `/`, `/login`, `/register`, `/pricing` publics ; `/dashboard`, `/documents`, `/documents/new`, `/documents/:id`, `/profile` protégés ; `/admin` (et sous-routes `users`, `document-types`, `agents`, `providers`, `packages`, `currencies`, `settings`) réservé admin via `<Protected admin>`.
+- **État global** : `useAuth()` depuis `lib/store.tsx` pour l'utilisateur, les réglages et la config publique. Le token est stocké dans `localStorage` (`afrodocs_token`) ; tout `401` déclenche l'événement `afrodocs:unauthorized` qui déconnecte.
+- **Traductions UI** : i18next (`useTranslation`), clés dans `locales/{fr,en}.json`. Le switch de langue est dans `components/ui/LangSwitcher.tsx`.
+- **Traductions des données DB** : les libellés venant de la base (types de documents, champs, options, pays, agents, packs) ne sont PAS dans i18next — ils passent par `trDb.ts` (`trDb`, `trDbField`, `trDbOpt`, `trDbCat`, `trDbDesc`, `trDbHelp`, `trDbPh`, `trDbBadge`, `trDbStatus`). Pour traduire une nouvelle chaîne DB en anglais, ajouter l'entrée dans le dictionnaire `DICT` de `trDb.ts`. La langue française renvoie la chaîne telle quelle.
+- **Style** : Tailwind avec la palette custom du `tailwind.config.js` (`forest`, `sand`, `clay`, `gold`, `ink`), polices Fraunces/Manrope. Icônes : `lucide-react`. Utiliser les classes du thème existant plutôt que d'en créer de nouvelles.
+- **API** : toujours via `api.*` de `lib/api.ts` (le token est injecté automatiquement). Pour les téléchargements : `downloadFile(path, fallbackName)`.
+- **Argent** : formater via `formatMoney`/`formatUnitPrice` (devise active, position avant/après).
+
+## Flux principal (génération d'un document)
+
+1. L'utilisateur choisit un type de document (`/documents/new`) → `GET /api/document-types` (publics) + `GET /api/countries`.
+2. Le formulaire (`DocumentWizard`) affiche les champs du type (`fields`) ; les champs personnels du profil (`GET /api/auth/profile`) pré-remplissent automatiquement les champs dont le `name` est dans `PROFILE_FIELDS` (`services/profile.ts`).
+3. Création du brouillon (`POST /api/documents`) → statut `draft`, et `mergeProfileFromDocument` enregistre au passage les champs personnels dans le profil.
+4. `POST /api/documents/:id/generate` exécute le pipeline d'agents (voir ci-dessus), débite puis éventuellement rembourse.
+5. `DocumentView` affiche le contenu (Markdown rendu), permet de réexporter en markdown/html/docx/pdf, et de régénérer.
+
+## Variables d'environnement (backend)
+
+| Variable | Défaut | Description |
+|---|---|---|
+| `PORT` | `3001` | Port de l'API |
+| `HOST` | `0.0.0.0` | Interface d'écoute |
+| `DB_PATH` | `backend/data/afrodocs.db` | Chemin de la base SQLite |
+| `JWT_SECRET` | valeur de dev | Secret JWT (à changer en prod) |
+| `JWT_EXPIRES_IN` | `7d` | Durée de validité du token |
+| `FRONTEND_ORIGIN` | `*` | Origines CORS (séparées par des virgules) |
+| `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `ADMIN_NAME` | défauts dev | Compte admin créé au premier démarrage |
+
+Les **clés API des fournisseurs IA** ne se configurent PAS par variables d'environnement : elles sont saisies dans l'espace admin (Fournisseurs IA) et stockées en base. L'API ne renvoie jamais la clé — seulement `has_key`.
+
+## Points d'attention / pièges courants
+
+- **Extensions `.js` dans les imports backend** : le plus gros piège du projet ; oublier l'extension casse le build NodeNext.
+- **JSON en base** : toujours sérialiser avec `JSON.stringify` à l'écriture et `JSON.parse` à la lecture ; les lignes `SELECT *` sur `document_types` renvoient des chaînes JSON brutes — parser via `parseDocType`/`getDocType`.
+- **Pas de tests** : vérifier avec les typechecks ; pour les changements backend, `npm --prefix backend run typecheck` ; frontend, `npm --prefix frontend run lint`.
+- **Frontend strict** : `noUnusedLocals`/`noUnusedParameters` — supprimer tout code mort, sinon le typecheck échoue.
+- **Le seed s'exécute à chaque démarrage** : ne pas le rendre destructif ; les blocs sont gardés par des comptages de lignes.
+- **Coût en crédits** : toute génération débite `document_types.credits_cost` et rembourse automatiquement en cas d'échec — ne pas casser cette invariante.
+- **Sécurité** : mots de passe bcrypt (10 rounds), JWT, rôles, `is_active` vérifié à chaque requête authentifiée, rendu Markdown sécurisé (pas d'HTML brut), clés API jamais renvoyées.
+- **La devise** : le réglage `currency` doit référencer un code existant dans `currencies` (sinon migration forcée vers `XOF` au seed).
+
+## Tâches courantes
+
+- **Ajouter un type de document** : via l'admin (`AdminDocTypes`) ou en éditant `seedDocumentTypes.ts` (slug unique, champs, `system_prompt`, agents `writer_agent_id`/`localizer_agent_id`/`reviewer_agent_id`, `credits_cost`).
+- **Ajouter un agent** : via l'admin ou `seedAgents.ts` (rôle `writer`/`reviewer`/`localizer`, prompt système ≥ 20 caractères).
+- **Ajouter un pays/région** : `data/countries.ts` (et la devise correspondante dans `data/currencies.ts` si absente).
+- **Traduire une chaîne DB en anglais** : ajouter l'entrée dans `DICT` de `frontend/src/lib/trDb.ts` (préfixes `field:`, `opt:`, `desc:`, `category:`, `help:`, `placeholder:`, `badge:`, `status:`).
+- **Nouveau format d'export** : ajouter une branche dans `routes/documents.ts` (`/:id/export`) + une fonction dans `services/export.ts` + le bouton dans `DocumentView.tsx`.

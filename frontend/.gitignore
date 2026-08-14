@@ -1,0 +1,10 @@
+# Build Vite
+dist/
+
+# Environnement
+.env
+.env.*
+!.env.example
+
+# Divers Vite
+*.local

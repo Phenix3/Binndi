@@ -1,0 +1,310 @@
+import { useCallback, useEffect, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+import {
+  ArrowLeft,
+  Download,
+  FileText,
+  Loader2,
+  PencilLine,
+  RefreshCw,
+  Sparkles,
+  Coins,
+  CheckCircle2,
+  AlertTriangle,
+  Clock3,
+  Eye,
+} from 'lucide-react';
+import { api, downloadFile } from '../lib/api';
+import { useToast } from '../components/ui/Toast';
+import { Button } from '../components/ui/Button';
+import { Field } from '../components/ui/Field';
+import { Markdown } from '../components/Markdown';
+import { trDb } from '../lib/trDb';
+import type { Document, DocumentType } from '../lib/types';
+
+export default function DocumentView() {
+  const { t } = useTranslation();
+  const { id } = useParams();
+  const navigate = useNavigate();
+  const { push } = useToast();
+
+  const [doc, setDoc] = useState<Document | null>(null);
+  const [docType, setDocType] = useState<DocumentType | null>(null);
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [tab, setTab] = useState<'content' | 'form'>('content');
+  const [loading, setLoading] = useState(true);
+  const [generating, setGenerating] = useState(false);
+  const [trace, setTrace] = useState<{ agent: string; model: string }[]>([]);
+
+  const load = useCallback(async () => {
+    const data = await api.get<{ document: Document; document_type: DocumentType | null }>(`/api/documents/${id}`);
+    setDoc(data.document);
+    setDocType(data.document_type);
+    if (data.document.data) {
+      setValues(Object.fromEntries(Object.entries(data.document.data).map(([k, v]) => [k, String(v ?? '')])));
+    }
+    if (data.document.status === 'generated') setTab('content');
+  }, [id]);
+
+  useEffect(() => {
+    load()
+      .catch(() => push('error', t('docview.notFound')))
+      .finally(() => setLoading(false));
+  }, [load, push, t]);
+
+  const generate = async () => {
+    if (!doc) return;
+    setGenerating(true);
+    setTrace([]);
+    setDoc((d) => (d ? { ...d, status: 'generating', error: null } : d));
+    try {
+      const data = await api.post<{ document: Document; trace: { agent: string; model: string }[] }>(`/api/documents/${doc.id}/generate`);
+      setDoc(data.document);
+      setTrace(data.trace ?? []);
+      push('success', t('docview.generated'));
+      setTab('content');
+    } catch (err) {
+      push('error', (err as Error).message);
+      load();
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const saveForm = async () => {
+    if (!doc) return;
+    try {
+      await api.patch(`/api/documents/${doc.id}`, { data: values });
+      push('success', t('docview.saved'));
+      await load();
+    } catch {
+      push('error', t('docview.saveError'));
+    }
+  };
+
+  if (loading || !doc) {
+    return <div className="grid min-h-[50vh] place-items-center"><Loader2 className="animate-spin text-forest-700" /></div>;
+  }
+
+  const isGenerated = doc.status === 'generated' && doc.content;
+  const isGenerating = doc.status === 'generating' || generating;
+
+  const statusChip = {
+    generated: { label: t('docview.statusGenerated'), cls: 'bg-forest-100 text-forest-700', icon: <CheckCircle2 size={14} /> },
+    draft: { label: t('docview.statusDraft'), cls: 'bg-sand-200 text-ink/60', icon: <Clock3 size={14} /> },
+    generating: { label: t('docview.statusGenerating'), cls: 'bg-gold-400/20 text-gold-600', icon: <Loader2 size={14} className="animate-spin" /> },
+    error: { label: t('docview.statusError'), cls: 'bg-red-100 text-red-700', icon: <AlertTriangle size={14} /> },
+  }[doc.status];
+
+  return (
+    <div className="container-app py-10">
+      <button onClick={() => navigate('/documents')} className="mb-5 inline-flex items-center gap-1.5 text-sm font-semibold text-ink/50 hover:text-forest-900">
+        <ArrowLeft size={16} /> {t('docview.backToDocs')}
+      </button>
+
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex items-center gap-4">
+          <span className="grid h-14 w-14 place-items-center rounded-2xl bg-forest-100 text-2xl">{docType?.icon ?? '📄'}</span>
+          <div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="font-display text-2xl font-semibold text-forest-900">{doc.title}</h1>
+              <span className={`badge ${statusChip.cls}`}>{statusChip.icon}{statusChip.label}</span>
+            </div>
+            <p className="mt-1 text-sm text-ink/50">
+              {docType?.name ? trDb(docType.name) : ''}
+              {doc.country && <span className="mx-1.5 text-ink/30">·</span>}
+              {doc.country && trDb(doc.country)}
+              <span className="mx-1.5 text-ink/30">·</span>
+              {t('docview.createdOn', { date: new Date(doc.created_at + 'Z').toLocaleDateString('fr-FR') })}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-2.5">
+          {isGenerated ? (
+            <>
+              <Button variant="soft" size="sm" onClick={generate} loading={isGenerating}>
+                <RefreshCw size={15} />
+                {t('docview.regenerate', { count: docType?.credits_cost ?? 0 })}
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => downloadFile(`/api/documents/${doc.id}/export?format=pdf`, `${doc.title}.pdf`)}
+              >
+                <Download size={15} />
+                PDF
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => downloadFile(`/api/documents/${doc.id}/export?format=docx`, `${doc.title}.docx`)}
+              >
+                <Download size={15} />
+                Word
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => downloadFile(`/api/documents/${doc.id}/export?format=html`, `${doc.title}.html`)}
+              >
+                <Download size={15} />
+                HTML
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => downloadFile(`/api/documents/${doc.id}/export?format=markdown`, `${doc.title}.md`)}
+              >
+                <Download size={15} />
+                Markdown
+              </Button>
+            </>
+          ) : (
+            <Button variant="accent" onClick={generate} loading={isGenerating} disabled={isGenerating}>
+              <Sparkles size={16} />
+              {doc.status === 'error' ? t('docview.retryGeneration') : t('docview.generateByAi')}
+              <span className="ml-1 opacity-80">({docType?.credits_cost ?? 0} {t('common.credits_short')})</span>
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {doc.status === 'error' && doc.error && (
+        <div className="mt-5 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <AlertTriangle size={18} className="mt-0.5 shrink-0" />
+          <div>
+            <p className="font-semibold">{t('docview.genFailedTitle')}</p>
+            <p className="mt-0.5 text-red-600">{doc.error}</p>
+            <p className="mt-1 text-xs text-red-500">{t('docview.refunded')}</p>
+          </div>
+        </div>
+      )}
+
+      <div className="mt-7 grid gap-6 lg:grid-cols-[1fr_320px]">
+        <div className="min-w-0">
+          {!isGenerated && doc.status !== 'error' ? (
+            <div className="card p-8">
+              <div className="mx-auto max-w-md text-center">
+                <span className="mx-auto grid h-16 w-16 place-items-center rounded-2xl bg-forest-100 text-forest-700">
+                  <Sparkles size={28} />
+                </span>
+                <h2 className="mt-5 font-display text-xl font-semibold text-forest-900">{t('docview.readyTitle')}</h2>
+                <p className="mt-2 text-sm leading-relaxed text-ink/55">
+                  {t('docview.readyText', { country: doc.country ?? t('docview.selectedCountry') })}
+                </p>
+                <Button variant="accent" className="mt-6" onClick={generate} loading={isGenerating}>
+                  <Sparkles size={16} />
+                  {t('docview.launchGeneration')}
+                </Button>
+                <p className="mt-3 flex items-center justify-center gap-1.5 text-xs text-ink/40">
+                  <Coins size={13} className="text-gold-600" />
+                  {t('docview.cost', { count: docType?.credits_cost ?? 0 })}
+                </p>
+              </div>
+            </div>
+          ) : isGenerating ? (
+            <div className="card p-8">
+              <div className="mx-auto max-w-md text-center">
+                <div className="flex justify-center gap-2">
+                  {[t('docview.stepDrafting'), t('docview.stepAdapting'), t('docview.stepReviewing')].map((s, i) => (
+                    <span key={s} className="flex items-center gap-2 text-xs font-semibold text-ink/50">
+                      {i > 0 && <span className="text-ink/20">→</span>}
+                      <span className="flex items-center gap-1.5">
+                        <Loader2 size={12} className="animate-spin text-clay-500" />
+                        {s}
+                      </span>
+                    </span>
+                  ))}
+                </div>
+                <h2 className="mt-5 font-display text-xl font-semibold text-forest-900">{t('docview.workingTitle')}</h2>
+                <p className="mt-2 text-sm text-ink/55">{t('docview.workingText')}</p>
+              </div>
+            </div>
+          ) : (
+            <div className="card overflow-hidden">
+              <div className="flex items-center gap-1 border-b border-ink/5 bg-sand-50/60 px-2">
+                <button
+                  onClick={() => setTab('content')}
+                  className={`inline-flex items-center gap-1.5 rounded-t-lg border-b-2 px-4 py-3 text-sm font-semibold transition ${tab === 'content' ? 'border-forest-700 text-forest-900' : 'border-transparent text-ink/45 hover:text-forest-900'}`}
+                >
+                  <Eye size={15} /> {t('docview.tabPreview')}
+                </button>
+                <button
+                  onClick={() => setTab('form')}
+                  className={`inline-flex items-center gap-1.5 rounded-t-lg border-b-2 px-4 py-3 text-sm font-semibold transition ${tab === 'form' ? 'border-forest-700 text-forest-900' : 'border-transparent text-ink/45 hover:text-forest-900'}`}
+                >
+                  <PencilLine size={15} /> {t('docview.tabInfo')}
+                </button>
+              </div>
+              <div className="max-h-[65vh] overflow-y-auto p-8 sm:p-10">
+                {tab === 'content' ? (
+                  <Markdown content={doc.content ?? ''} />
+                ) : (
+                  <div>
+                    <div className="grid gap-5 md:grid-cols-2">
+                      {(docType?.fields ?? []).map((field) => (
+                        <div key={field.name} className={field.type === 'textarea' ? 'md:col-span-2' : ''}>
+                          <Field
+                            field={field}
+                            value={values[field.name] ?? ''}
+                            onChange={(v) => setValues((prev) => ({ ...prev, [field.name]: v }))}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                    <div className="mt-6 flex justify-end">
+                      <Button variant="primary" onClick={saveForm}>
+                        {t('common.save')}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        <aside className="space-y-5">
+          <div className="card p-5">
+            <h3 className="flex items-center gap-2 font-display text-base font-semibold text-forest-900">
+              <FileText size={17} className="text-forest-600" /> {t('docview.summary')}
+            </h3>
+            <dl className="mt-4 space-y-3 text-sm">
+              <div className="flex justify-between"><dt className="text-ink/50">{t('docview.sumType')}</dt><dd className="font-medium text-ink">{docType?.name ? trDb(docType.name) : ''}</dd></div>
+              <div className="flex justify-between"><dt className="text-ink/50">{t('docview.sumCountry')}</dt><dd className="font-medium text-ink">{doc.country ? trDb(doc.country) : '—'}</dd></div>
+              <div className="flex justify-between"><dt className="text-ink/50">{t('docview.sumLanguage')}</dt><dd className="font-medium text-ink">{doc.language === 'fr' ? t('docview.sumLanguageFr') : t('docview.sumLanguageEn')}</dd></div>
+              <div className="flex justify-between"><dt className="text-ink/50">{t('docview.sumCredits')}</dt><dd className="font-medium text-ink">{t('docview.consumed', { count: doc.credits_charged })}</dd></div>
+            </dl>
+          </div>
+
+          {trace.length > 0 && (
+            <div className="card p-5">
+              <h3 className="font-display text-base font-semibold text-forest-900">{t('docview.agentsUsed')}</h3>
+              <ol className="mt-4 space-y-3">
+                {trace.map((tr, i) => (
+                  <li key={i} className="flex items-start gap-3">
+                    <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-forest-800 text-xs font-bold text-sand-50">{i + 1}</span>
+                    <div>
+                      <p className="text-sm font-semibold text-ink">{tr.agent}</p>
+                      <p className="text-xs text-ink/45">{tr.model}</p>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          )}
+
+          <div className="card bg-forest-900 p-5 text-sand-50">
+            <h3 className="font-display text-base font-semibold">{t('docview.adviceTitle')}</h3>
+            <p className="mt-2 text-sm leading-relaxed text-sand-200/70">
+              {t('docview.adviceText')}
+              <span className="text-ink/40"> [ ]</span> si nécessaire avant l'utilisation officielle.
+            </p>
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}

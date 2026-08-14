@@ -1,0 +1,128 @@
+import React from 'react';
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+import { useAuth } from './lib/store';
+import { Navbar, Footer } from './components/Layout';
+import { Loader2 } from 'lucide-react';
+
+import Landing from './pages/Landing';
+import Login from './pages/Login';
+import Register from './pages/Register';
+import Dashboard from './pages/Dashboard';
+import Documents from './pages/Documents';
+import DocumentWizard from './pages/DocumentWizard';
+import DocumentView from './pages/DocumentView';
+import Pricing from './pages/Pricing';
+import Profile from './pages/Profile';
+import AdminOverview from './pages/admin/AdminOverview';
+import AdminUsers from './pages/admin/AdminUsers';
+import AdminDocTypes from './pages/admin/AdminDocTypes';
+import AdminAgents from './pages/admin/AdminAgents';
+import AdminProviders from './pages/admin/AdminProviders';
+import AdminPackages from './pages/admin/AdminPackages';
+import AdminCurrencies from './pages/admin/AdminCurrencies';
+import AdminSettings from './pages/admin/AdminSettings';
+import AdminLayout from './pages/admin/AdminLayout';
+
+function FullScreenLoader() {
+  const { t } = useTranslation();
+  return (
+    <div className="grid min-h-screen place-items-center bg-sand-50">
+      <div className="flex flex-col items-center gap-3">
+        <Loader2 className="animate-spin text-forest-700" size={32} />
+        <p className="text-sm text-ink/50">{t('app.loading')}</p>
+      </div>
+    </div>
+  );
+}
+
+function Protected({ children, admin }: { children: React.ReactNode; admin?: boolean }) {
+  const { user, loading } = useAuth();
+  const location = useLocation();
+  if (loading) return <FullScreenLoader />;
+  if (!user) return <Navigate to="/login" state={{ from: location.pathname }} replace />;
+  if (admin && user.role !== 'admin') return <Navigate to="/dashboard" replace />;
+  return <>{children}</>;
+}
+
+function Shell({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="flex min-h-screen flex-col">
+      <Navbar />
+      <main className="flex-1">{children}</main>
+      <Footer />
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <Routes>
+      <Route path="/" element={<Shell><Landing /></Shell>} />
+      <Route path="/login" element={<Shell><Login /></Shell>} />
+      <Route path="/register" element={<Shell><Register /></Shell>} />
+      <Route path="/pricing" element={<Shell><Pricing /></Shell>} />
+
+      <Route
+        path="/dashboard"
+        element={
+          <Protected>
+            <Shell><Dashboard /></Shell>
+          </Protected>
+        }
+      />
+      <Route
+        path="/documents"
+        element={
+          <Protected>
+            <Shell><Documents /></Shell>
+          </Protected>
+        }
+      />
+      <Route
+        path="/documents/new"
+        element={
+          <Protected>
+            <Shell><DocumentWizard /></Shell>
+          </Protected>
+        }
+      />
+      <Route
+        path="/documents/:id"
+        element={
+          <Protected>
+            <Shell><DocumentView /></Shell>
+          </Protected>
+        }
+      />
+      <Route
+        path="/profile"
+        element={
+          <Protected>
+            <Shell><Profile /></Shell>
+          </Protected>
+        }
+      />
+
+      <Route
+        path="/admin"
+        element={
+          <Protected admin>
+            <Shell><AdminLayout /></Shell>
+          </Protected>
+        }
+      >
+        <Route index element={<AdminOverview />} />
+        <Route path="users" element={<AdminUsers />} />
+        <Route path="document-types" element={<AdminDocTypes />} />
+        <Route path="agents" element={<AdminAgents />} />
+        <Route path="providers" element={<AdminProviders />} />
+        <Route path="packages" element={<AdminPackages />} />
+        <Route path="currencies" element={<AdminCurrencies />} />
+        <Route path="settings" element={<AdminSettings />} />
+      </Route>
+
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  );
+}
