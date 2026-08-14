@@ -278,9 +278,14 @@ const DICT: Record<string, string> = {
   'status:Génération…': 'Generating…',
 };
 
+const PREFIXES = ['field:', 'opt:', 'category:', 'desc:', 'help:', 'placeholder:', 'badge:', 'status:'];
+
 export function trDb(text: string | null | undefined): string {
   if (!text) return text ?? '';
-  if (i18n.language.startsWith('fr')) return text;
+  if (i18n.language.startsWith('fr')) {
+    const prefixed = PREFIXES.find((p) => text.startsWith(p));
+    return prefixed ? text.slice(prefixed.length) : text;
+  }
   return DICT[text.replace(/\u2019/g, "'")] ?? text;
 }
 
