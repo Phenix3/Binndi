@@ -1,67 +1,117 @@
 import { Document, Packer, Paragraph, TextRun, HeadingLevel, AlignmentType } from 'docx';
 import PDFDocument from 'pdfkit';
 import type { Document as DocRecord, DocumentType } from '../types.js';
+import { parseSections, sectionLines, toCleanMarkdown } from './sections.js';
 
-function simpleMarkdownToHtml(md: string): string {
-  const escape = (s: string) =>
-    s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  const toHtml = (src: string) => {
-    let html = escape(src);
-    html = html.replace(/^### (.+)$/gm, '<h3>$1</h3>');
-    html = html.replace(/^## (.+)$/gm, '<h2>$1</h2>');
-    html = html.replace(/^# (.+)$/gm, '<h1>$1</h1>');
-    html = html.replace(/^\s*\*\s+(.+)$/gm, '<li>$1</li>');
-    html = html.replace(/^\s*[-–]\s+(.+)$/gm, '<li>$1</li>');
-    html = html.replace(/^(\d+)\.\s+(.+)$/gm, '<li>$1. $2</li>');
-    html = html.replace(/(<li>.*<\/li>(\s*<li>.*<\/li>)+)/gs, '<ul>$1</ul>');
-    html = html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-    html = html.replace(/(?<!\*)\*([^*]+)\*(?!\*)/g, '<em>$1</em>');
-    html = html.replace(/^(?!<[hlu]|<p|<em|<strong)[^\n]+$/gm, '<p>$&</p>');
-    html = html.replace(/\n{2,}/g, '</p><p>').replace(/\n/g, '<br/>');
-    return html;
-  };
+// ---------- Inline (Markdown -> HTML / runs) ----------
 
-  // Découpe en segments : les blocs :::right / :::center deviennent des <div> alignés,
-  // leurs marqueurs sont consommés et n'apparaissent jamais dans le HTML final.
-  const segments: { align: 'right' | 'center' | null; body: string[] }[] = [];
-  let current: { align: 'right' | 'center' | null; body: string[] } = { align: null, body: [] };
-  const flush = () => {
-    segments.push(current);
-    current = { align: null, body: [] };
-  };
-  for (const line of md.split('\n')) {
-    const open = line.match(/^:::(right|center)\s*$/);
-    if (open) {
-      if (current.align) flush(); // bloc non fermé : on le clôt par sécurité
-      current.align = open[1] as 'right' | 'center';
-      continue;
-    }
-    if (current.align && /^:::\s*$/.test(line.trim())) {
-      flush();
-      continue;
-    }
-    current.body.push(line);
-  }
-  flush();
-  return segments
-    .map((s) => {
-      const body = toHtml(s.body.join('\n'));
-      if (!s.align) return body;
-      return `<div style="text-align:${s.align}">${body}</div>`;
-    })
-    .join('');
+function escapeHtml(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
+function inlineToHtml(text: string): string {
+  let html = escapeHtml(text);
+  html = html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+  html = html.replace(/(?<!\*)\*([^*]+)\*(?!\*)/g, '<em>$1</em>');
+  return html;
+}
+
+function simpleMarkdownToHtml(md: string): string {
+  const escape = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  let html = escape(md);
+  html = html.replace(/^### (.+)$/gm, '<h3>$1</h3>');
+  html = html.replace(/^## (.+)$/gm, '<h2>$1</h2>');
+  html = html.replace(/^# (.+)$/gm, '<h1>$1</h1>');
+  html = html.replace(/^\s*\*\s+(.+)$/gm, '<li>$1</li>');
+  html = html.replace(/^\s*[-–]\s+(.+)$/gm, '<li>$1</li>');
+  html = html.replace(/^(\d+)\.\s+(.+)$/gm, '<li>$1. $2</li>');
+  html = html.replace(/(<li>.*<\/li>(\s*<li>.*<\/li>)+)/gs, '<ul>$1</ul>');
+  html = html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+  html = html.replace(/(?<!\*)\*([^*]+)\*(?!\*)/g, '<em>$1</em>');
+  html = html.replace(/^(?!<[hlu]|<p|<em|<strong)[^\n]+$/gm, '<p>$&</p>');
+  html = html.replace(/\n{2,}/g, '</p><p>').replace(/\n/g, '<br/>');
+  return html;
+}
+
+// ---------- Gabarits ----------
+
+type BlockKind = 'sender' | 'recipient' | 'date' | 'subject' | 'body' | 'closing' | 'signature';
+
+interface LetterBlock {
+  kind: BlockKind;
+  lines: string[];
+}
+
+const BLOCK_ORDER: BlockKind[] = ['sender', 'recipient', 'date', 'subject', 'body', 'closing', 'signature'];
+
+/**
+ * Construit les blocs de mise en page à partir du contenu généré et du gabarit du type.
+ * Gabarit « letter » : blocs structurés dans l'ordre canonique d'une lettre formelle.
+ * Autres gabarits (ou contenu sans sections) : un seul bloc `body` avec tout le contenu.
+ */
+function layoutBlocks(content: string, template: string): LetterBlock[] {
+  if (template !== 'letter') {
+    return [{ kind: 'body', lines: toCleanMarkdown(content).split('\n').map((l) => l.trim()).filter(Boolean) }];
+  }
+  const sections = parseSections(content);
+  const blocks: LetterBlock[] = [];
+  for (const kind of BLOCK_ORDER) {
+    const lines = sectionLines(sections, kind);
+    if (lines.length > 0) blocks.push({ kind, lines });
+  }
+  if (blocks.length === 0) {
+    return [{ kind: 'body', lines: toCleanMarkdown(content).split('\n').map((l) => l.trim()).filter(Boolean) }];
+  }
+  return blocks;
+}
+
+// ---------- Markdown ----------
+
 export function toMarkdown(doc: DocRecord): string {
-  // Les marqueurs de blocs d'alignement sont internes : on les retire de l'export.
-  return (doc.content ?? '')
-    .split('\n')
-    .filter((l) => !/^:::(right|center)?\s*$/.test(l.trim()))
+  // Les marqueurs de sections sont internes : ils ne doivent jamais apparaître à l'export.
+  return toCleanMarkdown(doc.content ?? '');
+}
+
+// ---------- HTML ----------
+
+const LETTER_HTML_CSS = `
+  .letter { max-width: 720px; }
+  .letter-sender { text-align: right; margin-bottom: 28px; }
+  .letter-sender p, .letter-date p, .letter-signature p { text-align: right; }
+  .letter-recipient { margin-bottom: 28px; }
+  .letter-recipient p, .letter-closing p { text-align: left; }
+  .letter-date { text-align: right; margin-bottom: 22px; }
+  .letter-subject { margin-bottom: 24px; }
+  .letter-subject p { font-weight: bold; margin: 0; }
+  .letter-body p { text-align: justify; margin: 12px 0; }
+  .letter-closing { margin-top: 18px; }
+  .letter-signature { text-align: right; margin-top: 64px; }
+  .letter-sender p, .letter-recipient p, .letter-date p, .letter-closing p, .letter-signature p { margin: 2px 0; line-height: 1.55; }
+`;
+
+function letterToHtml(blocks: LetterBlock[]): string {
+  const blockClass: Record<BlockKind, string> = {
+    sender: 'letter-sender',
+    recipient: 'letter-recipient',
+    date: 'letter-date',
+    subject: 'letter-subject',
+    body: 'letter-body',
+    closing: 'letter-closing',
+    signature: 'letter-signature',
+  };
+  return blocks
+    .map((b) => {
+      const paragraphs = b.lines.map((l) => `<p>${inlineToHtml(l)}</p>`).join('\n');
+      return `<div class="${blockClass[b.kind]}">\n${paragraphs}\n</div>`;
+    })
     .join('\n');
 }
 
 export function toHtml(doc: DocRecord, docType: DocumentType, user: { name: string }, settings: { site_name: string }): string {
-  const body = doc.content ? simpleMarkdownToHtml(doc.content) : '<p>Document vide.</p>';
+  const template = docType.template ?? 'letter';
+  const blocks = layoutBlocks(doc.content ?? '', template);
+  const isLetter = template === 'letter' && blocks.some((b) => b.kind !== 'body');
+  const body = isLetter ? letterToHtml(blocks) : simpleMarkdownToHtml(toCleanMarkdown(doc.content ?? ''));
   const title = doc.title || docType.name;
   return `<!DOCTYPE html>
 <html lang="${doc.language}">
@@ -70,15 +120,17 @@ export function toHtml(doc: DocRecord, docType: DocumentType, user: { name: stri
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <title>${escapeHtml(title)}</title>
 <style>
-  body { font-family: Georgia, 'Times New Roman', serif; color: #1a2332; max-width: 760px; margin: 48px auto; padding: 0 24px; line-height: 1.65; font-size: 15px; }
+  @page { size: A4; margin: 18mm 16mm; }
+  body { font-family: Georgia, 'Times New Roman', serif; color: #1a2332; max-width: 760px; margin: 0 auto; padding: 24px; line-height: 1.65; font-size: 15px; }
   h1 { font-size: 22px; margin: 8px 0 4px; }
   h2 { font-size: 18px; margin-top: 28px; }
   h3 { font-size: 16px; margin-top: 24px; }
-  p { margin: 10px 0; text-align: justify; }
+  p { margin: 10px 0; }
   ul, ol { padding-left: 24px; }
   li { margin: 4px 0; }
   .meta { font-size: 12.5px; color: #6b7280; border-bottom: 1px solid #e5e7eb; padding-bottom: 14px; margin-bottom: 26px; }
   .footer { margin-top: 42px; font-size: 12px; color: #9ca3af; border-top: 1px solid #f0f0f0; padding-top: 10px; }
+${isLetter ? LETTER_HTML_CSS : ''}
 </style>
 </head>
 <body>
@@ -89,46 +141,14 @@ export function toHtml(doc: DocRecord, docType: DocumentType, user: { name: stri
 </html>`;
 }
 
-function escapeHtml(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
+// ---------- DOCX ----------
 
-export async function toDocxBuffer(doc: DocRecord): Promise<Buffer> {
-  const lines = (doc.content ?? '').split('\n');
+export async function toDocxBuffer(doc: DocRecord, template = 'letter'): Promise<Buffer> {
+  const blocks = layoutBlocks(doc.content ?? '', template);
   const children: Paragraph[] = [];
-  let i = 0;
-  while (i < lines.length) {
-    const line = lines[i].trimEnd();
-    const blockStart = line.trim().match(/^:::(right|center)$/);
-    if (blockStart) {
-      i++;
-      const alignment = blockStart[1] === 'center' ? AlignmentType.CENTER : AlignmentType.RIGHT;
-      while (i < lines.length) {
-        const innerRaw = lines[i].trimEnd();
-        if (/^:::\s*$/.test(innerRaw.trim())) {
-          i++;
-          break;
-        }
-        const trimmed = innerRaw.trim();
-        if (trimmed) {
-          children.push(new Paragraph({ children: inlineRuns(trimmed), spacing: { after: 140, line: 340 }, alignment }));
-        } else {
-          children.push(new Paragraph({ text: '', spacing: { after: 120 } }));
-        }
-        i++;
-      }
-      continue;
-    }
-    if (/^:::\s*$/.test(line.trim())) {
-      i++; // marqueur de fermeture orphelin : ignoré
-      continue;
-    }
-    if (!line.trim()) {
-      children.push(new Paragraph({ text: '', spacing: { after: 120 } }));
-      i++;
-      continue;
-    }
-    const trimmed = line.trim();
+
+  const pushBodyLine = (line: string, alignment: (typeof AlignmentType)[keyof typeof AlignmentType]) => {
+    const trimmed = line;
     if (trimmed.startsWith('### ')) {
       children.push(new Paragraph({ text: trimmed.slice(4), heading: HeadingLevel.HEADING_3 }));
     } else if (trimmed.startsWith('## ')) {
@@ -140,16 +160,43 @@ export async function toDocxBuffer(doc: DocRecord): Promise<Buffer> {
     } else if (/^\d+\.\s+/.test(trimmed)) {
       children.push(new Paragraph({ text: trimmed.replace(/^\d+\.\s+/, ''), numbering: { reference: 'numbered', level: 0 } }));
     } else {
-      const runs = inlineRuns(trimmed);
-      children.push(new Paragraph({ children: runs, spacing: { after: 140, line: 340 }, alignment: AlignmentType.JUSTIFIED }));
+      children.push(new Paragraph({ children: inlineRuns(trimmed), spacing: { after: 140, line: 340 }, alignment }));
     }
-    i++;
+  };
+
+  for (const block of blocks) {
+    const alignment =
+      block.kind === 'sender' || block.kind === 'date' || block.kind === 'signature'
+        ? AlignmentType.RIGHT
+        : block.kind === 'body'
+          ? AlignmentType.JUSTIFIED
+          : AlignmentType.LEFT;
+    block.lines.forEach((line, idx) => {
+      if (block.kind === 'body') {
+        pushBodyLine(line, alignment);
+        return;
+      }
+      let spacing: { before?: number; after: number; line: number };
+      if (block.kind === 'signature' && idx === 0) spacing = { before: 640, after: 60, line: 300 };
+      else if (block.kind === 'closing' && idx === 0) spacing = { before: 200, after: 60, line: 300 };
+      else spacing = { after: 60, line: 300 };
+      const runs = block.kind === 'subject' ? [new TextRun({ text: line, bold: true })] : inlineRuns(line);
+      children.push(new Paragraph({ children: runs, spacing, alignment }));
+    });
   }
+
   const docx = new Document({
-    numbering: { config: [{ reference: 'numbered', levels: [{ level: 0, format: 'decimal', text: '%1.', alignment: AlignmentType.START }] }] },
+    numbering: {
+      config: [{ reference: 'numbered', levels: [{ level: 0, format: 'decimal', text: '%1.', alignment: AlignmentType.START }] }],
+    },
     sections: [
       {
-        properties: {},
+        properties: {
+          page: {
+            size: { width: 11906, height: 16838 }, // A4 (twips)
+            margin: { top: 1440, bottom: 1440, left: 1440, right: 1440 }, // ~2,5 cm
+          },
+        },
         children,
       },
     ],
@@ -158,6 +205,8 @@ export async function toDocxBuffer(doc: DocRecord): Promise<Buffer> {
 }
 
 type Fragment = { text: string; bold?: boolean; italics?: boolean };
+
+// ---------- PDF ----------
 
 export async function toPdfBuffer(
   doc: DocRecord,
@@ -253,10 +302,10 @@ export async function toPdfBuffer(
     });
   }
 
-  function renderParagraph(text: string, align: 'left' | 'center' | 'right' | 'justify' = 'justify') {
-    pdf.moveDown(0.15);
+  function renderParagraph(text: string, align: 'left' | 'center' | 'right' | 'justify' = 'justify', lead = 0.15, trail = 0.4) {
+    pdf.moveDown(lead);
     renderRich(richFragments(text), { fontSize: 11, color: '#1f2937', width: bodyWidth, align, lineGap: 3 });
-    pdf.moveDown(0.4);
+    pdf.moveDown(trail);
   }
 
   function renderHeading(text: string, level: number) {
@@ -284,6 +333,16 @@ export async function toPdfBuffer(
     pdf.moveDown(0.2);
   }
 
+  function renderBodyLine(line: string) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('### ')) renderHeading(trimmed.slice(4), 3);
+    else if (trimmed.startsWith('## ')) renderHeading(trimmed.slice(3), 2);
+    else if (trimmed.startsWith('# ')) renderHeading(trimmed.slice(2), 1);
+    else if (/^[-*•]\s+/.test(trimmed)) renderBullet(trimmed.replace(/^[-*•]\s+/, ''));
+    else if (/^\d+\.\s+/.test(trimmed)) renderNumbered(trimmed);
+    else renderParagraph(trimmed);
+  }
+
   const title = doc.title || typeName;
   pdf.font('Helvetica-Bold').fontSize(21).fillColor('#111827').text(title, left, pdf.page.margins.top, {
     width: bodyWidth,
@@ -301,47 +360,31 @@ export async function toPdfBuffer(
   pdf.moveTo(left, pdf.y).lineTo(right, pdf.y).lineWidth(0.9).strokeColor('#d1d5db').stroke();
   pdf.moveDown(1.1);
 
-  const lines = (doc.content ?? '').split('\n');
-  let i = 0;
-  while (i < lines.length) {
-    const raw = lines[i];
-    const trimmed = raw.trim();
-    const blockStart = trimmed.match(/^:::(right|center)$/);
-    if (blockStart) {
-      i++;
-      const align = blockStart[1] === 'center' ? 'center' : 'right';
-      while (i < lines.length) {
-        const innerRaw = lines[i].trimEnd();
-        if (/^:::\s*$/.test(innerRaw.trim())) {
-          i++;
-          break;
-        }
-        const innerTrimmed = innerRaw.trim();
-        if (innerTrimmed) {
-          renderParagraph(innerTrimmed, align);
-        } else {
-          pdf.moveDown(0.35);
-        }
-        i++;
+  const blocks = layoutBlocks(doc.content ?? '', docType.template ?? 'letter');
+  for (const block of blocks) {
+    const align: 'left' | 'center' | 'right' | 'justify' =
+      block.kind === 'sender' || block.kind === 'date' || block.kind === 'signature'
+        ? 'right'
+        : block.kind === 'body'
+          ? 'justify'
+          : 'left';
+    const lead = block.kind === 'body' ? 0.15 : 0.04;
+    const trail = block.kind === 'body' ? 0.4 : 0.12;
+    block.lines.forEach((line, idx) => {
+      if (block.kind === 'body') {
+        renderBodyLine(line);
+        return;
       }
-      continue;
-    }
-    if (/^:::\s*$/.test(trimmed)) {
-      i++; // marqueur de fermeture orphelin : ignoré
-      continue;
-    }
-    if (!trimmed) {
-      pdf.moveDown(0.35);
-      i++;
-      continue;
-    }
-    if (trimmed.startsWith('### ')) renderHeading(trimmed.slice(4), 3);
-    else if (trimmed.startsWith('## ')) renderHeading(trimmed.slice(3), 2);
-    else if (trimmed.startsWith('# ')) renderHeading(trimmed.slice(2), 1);
-    else if (/^[-*•]\s+/.test(trimmed)) renderBullet(trimmed.replace(/^[-*•]\s+/, ''));
-    else if (/^\d+\.\s+/.test(trimmed)) renderNumbered(trimmed);
-    else renderParagraph(trimmed);
-    i++;
+      if (block.kind === 'signature' && idx === 0) pdf.moveDown(1.6);
+      if (block.kind === 'closing' && idx === 0) pdf.moveDown(0.5);
+      if (block.kind === 'subject') {
+        pdf.moveDown(lead);
+        renderRich([{ text: line, bold: true }], { fontSize: 11, color: '#1f2937', width: bodyWidth, align: 'left', lineGap: 3 });
+        pdf.moveDown(trail);
+      } else {
+        renderParagraph(line, align, lead, trail);
+      }
+    });
   }
 
   if (!(doc.content ?? '').trim()) renderParagraph(emptyLabel);

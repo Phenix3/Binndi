@@ -121,6 +121,7 @@ function DocTypeModal({
     icon: docType?.icon ?? '📄',
     credits_cost: String(docType?.credits_cost ?? 3),
     output_format: (docType?.output_format ?? 'markdown') as 'markdown' | 'plain',
+    template: (docType?.template ?? 'letter') as 'letter' | 'generic',
     language: docType?.language ?? 'fr',
     system_prompt: docType?.system_prompt ?? '',
     regions: docType?.regions ?? REGIONS.map((r) => r.code),
@@ -208,7 +209,7 @@ function DocTypeModal({
             <label className="label">{t('admin.docTypes.fieldCategory')}</label>
             <input className="input" value={form.category} onChange={set('category')} placeholder={t('admin.docTypes.categoryPlaceholder')} />
           </div>
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <div>
               <label className="label">{t('admin.docTypes.fieldIcon')}</label>
               <input className="input" value={form.icon} onChange={set('icon')} />
@@ -222,6 +223,13 @@ function DocTypeModal({
               <select className="input" value={form.output_format} onChange={set('output_format')}>
                 <option value="markdown">{t('admin.docTypes.formatMarkdown')}</option>
                 <option value="plain">{t('admin.docTypes.formatPlain')}</option>
+              </select>
+            </div>
+            <div>
+              <label className="label">{t('admin.docTypes.fieldTemplate')}</label>
+              <select className="input" value={form.template} onChange={set('template')}>
+                <option value="letter">{t('admin.docTypes.templateLetter')}</option>
+                <option value="generic">{t('admin.docTypes.templateGeneric')}</option>
               </select>
             </div>
           </div>

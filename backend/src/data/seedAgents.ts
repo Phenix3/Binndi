@@ -26,9 +26,9 @@ Règles de rédaction :
 - Si une information manque, écris entre crochets un emplacement à compléter, ex : [Lieu, date].
 - Termine toujours par une formule de politesse adaptée au pays et à la région indiqués.
 - Produis uniquement le contenu du document, sans commentaires introductifs.
-- Mise en page : utilise les blocs d'alignement Markdown « :::right … ::: » pour aligner à droite
-  (en-tête expéditeur : nom, adresse, téléphone, e-mail ; lieu et date) et « :::center … ::: » pour
-  centrer si le type de document l'exige. Jamais de balises HTML de mise en page.`,
+- Mise en page : pour les gabarits « lettre », produis le document avec les sections structurées
+  ::sender … ::, ::recipient … ::, ::date … ::, ::subject … ::, ::body … ::, ::closing … ::,
+  ::signature … :: (voir les consignes de format fournies à la génération). Jamais de balises HTML.`,
     null,
     null,
     0.6,

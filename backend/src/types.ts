@@ -63,6 +63,7 @@ export interface DocumentType {
   fields: FieldConfig[];
   system_prompt: string;
   output_format: 'markdown' | 'plain';
+  template: 'letter' | 'generic';
   language: string;
   writer_agent_id: number | null;
   reviewer_agent_id: number | null;

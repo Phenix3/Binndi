@@ -77,6 +77,61 @@ body {
   }
 }
 
+/* Lettre formelle (gabarit « letter ») */
+.doc-letter {
+  @apply text-[15px] leading-7 text-ink;
+}
+.doc-letter .letter-sender {
+  @apply mb-8;
+  text-align: right;
+}
+.doc-letter .letter-recipient {
+  @apply mb-8;
+}
+.doc-letter .letter-date {
+  @apply mb-6;
+  text-align: right;
+}
+.doc-letter .letter-subject {
+  @apply mb-6;
+}
+.doc-letter .letter-subject p {
+  @apply my-0 font-bold text-forest-900;
+}
+.doc-letter .letter-body p {
+  @apply my-3 text-justify;
+}
+.doc-letter .letter-closing {
+  @apply mt-8;
+}
+.doc-letter .letter-signature {
+  @apply mt-16;
+  text-align: right;
+}
+.doc-letter .letter-sender p,
+.doc-letter .letter-recipient p,
+.doc-letter .letter-date p,
+.doc-letter .letter-closing p,
+.doc-letter .letter-signature p {
+  @apply my-0.5;
+}
+
+/* Impression directe (bouton « Imprimer ») */
+@media print {
+  @page {
+    size: A4;
+    margin: 16mm 14mm;
+  }
+  html,
+  body {
+    background: #fff !important;
+  }
+  .doc-letter {
+    font-size: 12pt;
+    line-height: 1.6;
+  }
+}
+
 /* Rich markdown rendering */
 .rich-body {
   @apply text-[15px] leading-7 text-ink;

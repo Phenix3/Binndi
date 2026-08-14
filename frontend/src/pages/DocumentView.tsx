@@ -14,6 +14,7 @@ import {
   AlertTriangle,
   Clock3,
   Eye,
+  Printer,
 } from 'lucide-react';
 import { api, downloadFile } from '../lib/api';
 import { useToast } from '../components/ui/Toast';
@@ -99,11 +100,11 @@ export default function DocumentView() {
 
   return (
     <div className="container-app py-10">
-      <button onClick={() => navigate('/documents')} className="mb-5 inline-flex items-center gap-1.5 text-sm font-semibold text-ink/50 hover:text-forest-900">
+      <button onClick={() => navigate('/documents')} className="print:hidden mb-5 inline-flex items-center gap-1.5 text-sm font-semibold text-ink/50 hover:text-forest-900">
         <ArrowLeft size={16} /> {t('docview.backToDocs')}
       </button>
 
-      <div className="flex flex-wrap items-start justify-between gap-4">
+      <div className="print:hidden flex flex-wrap items-start justify-between gap-4">
         <div className="flex items-center gap-4">
           <span className="grid h-14 w-14 place-items-center rounded-2xl bg-forest-100 text-2xl">{docType?.icon ?? '📄'}</span>
           <div>
@@ -127,6 +128,10 @@ export default function DocumentView() {
               <Button variant="soft" size="sm" onClick={generate} loading={isGenerating}>
                 <RefreshCw size={15} />
                 {t('docview.regenerate', { count: docType?.credits_cost ?? 0 })}
+              </Button>
+              <Button variant="accent" size="sm" onClick={() => window.print()}>
+                <Printer size={15} />
+                {t('docview.print')}
               </Button>
               <Button
                 variant="ghost"
@@ -182,7 +187,7 @@ export default function DocumentView() {
         </div>
       )}
 
-      <div className="mt-7 grid gap-6 lg:grid-cols-[1fr_320px]">
+      <div className="mt-7 grid gap-6 lg:grid-cols-[1fr_320px] print:block">
         <div className="min-w-0">
           {!isGenerated && doc.status !== 'error' ? (
             <div className="card p-8">
@@ -223,8 +228,8 @@ export default function DocumentView() {
               </div>
             </div>
           ) : (
-            <div className="card overflow-hidden">
-              <div className="flex items-center gap-1 border-b border-ink/5 bg-sand-50/60 px-2">
+            <div className="card overflow-hidden print:border-0 print:shadow-none">
+              <div className="print:hidden flex items-center gap-1 border-b border-ink/5 bg-sand-50/60 px-2">
                 <button
                   onClick={() => setTab('content')}
                   className={`inline-flex items-center gap-1.5 rounded-t-lg border-b-2 px-4 py-3 text-sm font-semibold transition ${tab === 'content' ? 'border-forest-700 text-forest-900' : 'border-transparent text-ink/45 hover:text-forest-900'}`}
@@ -238,9 +243,9 @@ export default function DocumentView() {
                   <PencilLine size={15} /> {t('docview.tabInfo')}
                 </button>
               </div>
-              <div className="max-h-[65vh] overflow-y-auto p-8 sm:p-10">
+              <div className="max-h-[65vh] overflow-y-auto p-8 sm:p-10 print:max-h-none print:overflow-visible print:p-0">
                 {tab === 'content' ? (
-                  <Markdown content={doc.content ?? ''} />
+                  <Markdown content={doc.content ?? ''} template={docType?.template ?? 'letter'} />
                 ) : (
                   <div>
                     <div className="grid gap-5 md:grid-cols-2">
@@ -266,7 +271,7 @@ export default function DocumentView() {
           )}
         </div>
 
-        <aside className="space-y-5">
+        <aside className="print:hidden space-y-5">
           <div className="card p-5">
             <h3 className="flex items-center gap-2 font-display text-base font-semibold text-forest-900">
               <FileText size={17} className="text-forest-600" /> {t('docview.summary')}

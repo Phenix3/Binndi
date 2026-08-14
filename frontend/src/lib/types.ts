@@ -81,6 +81,7 @@ export interface DocumentType {
   countries: string[];
   credits_cost: number;
   fields: FieldConfig[];
+  template: 'letter' | 'generic';
   language: string;
   is_active: boolean;
 }

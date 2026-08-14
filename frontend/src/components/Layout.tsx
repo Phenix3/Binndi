@@ -38,7 +38,7 @@ export function Navbar() {
   const close = () => setOpen(false);
 
   return (
-    <header className="sticky top-0 z-40 border-b border-ink/5 bg-sand-50/85 backdrop-blur-md">
+    <header className="print:hidden sticky top-0 z-40 border-b border-ink/5 bg-sand-50/85 backdrop-blur-md">
       <div className="container-app flex h-16 items-center justify-between">
         <div className="flex items-center gap-8">
           <Logo />
@@ -160,7 +160,7 @@ export function Footer() {
   const { publicConfig } = useAuth();
   const { t } = useTranslation();
   return (
-    <footer className="mt-auto border-t border-ink/5 bg-forest-950 text-sand-200">
+    <footer className="print:hidden mt-auto border-t border-ink/5 bg-forest-950 text-sand-200">
       <div className="container-app grid gap-10 py-14 sm:grid-cols-3">
         <div>
           <Logo light />

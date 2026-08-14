@@ -53,6 +53,45 @@ function agentEffectiveSystem(agent: Agent): string {
   return agent.system_prompt;
 }
 
+/** Instructions de format selon le gabarit du type de document. */
+function formatInstructions(template: string): string {
+  if (template !== 'letter') {
+    return [
+      `FORMAT DU DOCUMENT :`,
+      `- Produis le document en Markdown simple (paragraphes, titres si nécessaire), sans HTML.`,
+      `- N'utilise ni section ::nom, ni marqueur d'alignement, ni commentaire introductif.`,
+    ].join('\n');
+  }
+  return [
+    `STRUCTURE DU DOCUMENT (obligatoire, gabarit lettre) :`,
+    `- Produis le document en Markdown avec les sections ci-dessous, chacune ouverte par ::nom sur sa propre ligne et fermée par :: sur sa propre ligne :`,
+    `::sender`,
+    `Nom complet, adresse, ville et pays, téléphone, e-mail — une ligne par élément`,
+    `::`,
+    `::recipient`,
+    `Destinataire : « À l'attention de … », société/organisation, ville et pays — une ligne par élément`,
+    `::`,
+    `::date`,
+    `« Fait à <ville>, le <date> » (ou [Lieu, date] si la date est inconnue)`,
+    `::`,
+    `::subject`,
+    `« Objet : … »`,
+    `::`,
+    `::body`,
+    `Le corps du document, en paragraphes courts et bien rédigés (aucun titre dans le corps)`,
+    `::`,
+    `::closing`,
+    `Formule de politesse adaptée au pays et à la région`,
+    `::`,
+    `::signature`,
+    `Prénom NOM (et fonction si pertinent)`,
+    `::`,
+    `- Toutes les sections doivent être présentes, même courtes.`,
+    `- Ne mets AUCUN texte en dehors des sections.`,
+    `- N'utilise pas de balises HTML ni les anciens marqueurs d'alignement (:::right, :::center).`,
+  ].join('\n');
+}
+
 /**
  * Pipeline d'agents :
  *  1. Écrivain (writer)  -> rédige le document
@@ -70,12 +109,12 @@ export async function runAgentPipeline(ctx: GenerationContext): Promise<{ conten
 
   const localizer = getAgent(ctx.type.localizer_agent_id);
   if (localizer && localizer.id !== writer.id && ctx.country) {
-    steps.push({ agent: localizer, instruction: `Adapte le document ci-dessous aux conventions du pays « ${ctx.country} »${ctx.region ? ` (région : ${getRegion(ctx.region)?.name ?? ctx.region})` : ''}. Conserve intacte la mise en page, notamment les blocs d'alignement :::right / :::center.\n` });
+    steps.push({ agent: localizer, instruction: `Adapte le document ci-dessous aux conventions du pays « ${ctx.country} »${ctx.region ? ` (région : ${getRegion(ctx.region)?.name ?? ctx.region})` : ''}. Conserve intacte la structure en sections (::sender, ::recipient, ::date, ::subject, ::body, ::closing, ::signature) et la mise en page.\n` });
   }
 
   const reviewer = getAgent(ctx.type.reviewer_agent_id);
   if (reviewer && reviewer.id !== writer.id) {
-    steps.push({ agent: reviewer, instruction: 'Relis et corrige le document ci-dessous. Conserve intacte la mise en page, notamment les blocs d\u2019alignement :::right / :::center.' });
+    steps.push({ agent: reviewer, instruction: 'Relis et corrige le document ci-dessous. Conserve intacte la structure en sections (::sender, ::recipient, ::date, ::subject, ::body, ::closing, ::signature).' });
   }
 
   // Dédoublonnage : on retire les agents déjà utilisés
@@ -91,15 +130,7 @@ export async function runAgentPipeline(ctx: GenerationContext): Promise<{ conten
     `Tu dois produire le document suivant pour l'utilisateur.\n\n`,
     `TYPE DE DOCUMENT : ${ctx.type.name}\n`,
     `CONSIGNE SPÉCIFIQUE : ${renderedPrompt}\n\n`,
-    `FORMAT DU DOCUMENT (obligatoire) :\n`,
-    `- Produis le document en Markdown, sans HTML et sans commentaire introductif.\n`,
-    `- Pour la mise en page, utilise exclusivement les blocs d'alignement suivants :\n`,
-    `    :::right\n    <lignes alignées à droite>\n    :::\n`,
-    `    :::center\n    <lignes centrées>\n    :::\n`,
-    `- Aligne à droite (:::right) : l'en-tête expéditeur (nom, adresse, téléphone, e-mail) et la ligne de lieu/date (« Fait à …, le … »).\n`,
-    `- Centre (:::center) uniquement si le type de document l'exige (titres de documents officiels).\n`,
-    `- Le corps du document reste des paragraphes normaux, sans marqueur.\n`,
-    `- N'utilise jamais de balises HTML de mise en page (div, p align, style) : uniquement les blocs :::right / :::center.\n\n`,
+    formatInstructions(ctx.type.template),
     formatContext(ctx),
   ].join('\n');
 

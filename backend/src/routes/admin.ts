@@ -46,6 +46,7 @@ const docTypeSchema = z.object({
   fields: z.array(fieldSchema).default([]),
   system_prompt: z.string().default(''),
   output_format: z.enum(['markdown', 'plain']).default('markdown'),
+  template: z.enum(['letter', 'generic']).default('letter'),
   language: z.enum(['fr', 'en']).default('fr'),
   writer_agent_id: z.number().int().nullable().optional(),
   reviewer_agent_id: z.number().int().nullable().optional(),
@@ -68,8 +69,8 @@ router.post('/document-types', (req: Request, res: Response) => {
   }
   const info = db
     .prepare(
-      `INSERT INTO document_types (name, slug, description, category, icon, regions, countries, credits_cost, fields, system_prompt, output_format, language, writer_agent_id, reviewer_agent_id, localizer_agent_id, is_active)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+      `INSERT INTO document_types (name, slug, description, category, icon, regions, countries, credits_cost, fields, system_prompt, output_format, template, language, writer_agent_id, reviewer_agent_id, localizer_agent_id, is_active)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
     )
     .run(
       d.name,
@@ -83,6 +84,7 @@ router.post('/document-types', (req: Request, res: Response) => {
       JSON.stringify(d.fields),
       d.system_prompt,
       d.output_format,
+      d.template,
       d.language,
       d.writer_agent_id ?? null,
       d.reviewer_agent_id ?? null,
@@ -113,6 +115,7 @@ router.patch('/document-types/:id', (req: Request, res: Response) => {
     fields: d.fields ?? JSON.parse(String(current.fields)),
     system_prompt: d.system_prompt ?? current.system_prompt,
     output_format: d.output_format ?? current.output_format,
+    template: d.template ?? current.template,
     language: d.language ?? current.language,
     writer_agent_id: d.writer_agent_id ?? current.writer_agent_id,
     reviewer_agent_id: d.reviewer_agent_id ?? current.reviewer_agent_id,
@@ -120,7 +123,7 @@ router.patch('/document-types/:id', (req: Request, res: Response) => {
     is_active: d.is_active ?? Boolean(current.is_active),
   };
   db.prepare(
-    `UPDATE document_types SET name=?, slug=?, description=?, category=?, icon=?, regions=?, countries=?, credits_cost=?, fields=?, system_prompt=?, output_format=?, language=?, writer_agent_id=?, reviewer_agent_id=?, localizer_agent_id=?, is_active=? WHERE id=?`
+    `UPDATE document_types SET name=?, slug=?, description=?, category=?, icon=?, regions=?, countries=?, credits_cost=?, fields=?, system_prompt=?, output_format=?, template=?, language=?, writer_agent_id=?, reviewer_agent_id=?, localizer_agent_id=?, is_active=? WHERE id=?`
   ).run(
     merged.name,
     merged.slug,
@@ -133,6 +136,7 @@ router.patch('/document-types/:id', (req: Request, res: Response) => {
     JSON.stringify(merged.fields),
     merged.system_prompt,
     merged.output_format,
+    merged.template,
     merged.language,
     merged.writer_agent_id ?? null,
     merged.reviewer_agent_id ?? null,

@@ -194,7 +194,7 @@ router.get('/:id/export', requireAuth, async (req: Request, res: Response) => {
     return res.send(html);
   }
   if (format === 'docx') {
-    const buffer = await toDocxBuffer(doc);
+    const buffer = await toDocxBuffer(doc, docType?.template ?? 'letter');
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
     res.setHeader('Content-Disposition', `attachment; filename="${basename}-${date}.docx"`);
     return res.send(buffer);
@@ -229,6 +229,7 @@ function fallbackDocType(): DocumentType {
     fields: [],
     system_prompt: '',
     output_format: 'markdown',
+    template: 'letter',
     language: 'fr',
     writer_agent_id: null,
     reviewer_agent_id: null,

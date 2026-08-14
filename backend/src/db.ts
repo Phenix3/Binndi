@@ -140,3 +140,7 @@ function columnExists(table: string, column: string): boolean {
 if (!columnExists('users', 'profile')) {
   db.exec(`ALTER TABLE users ADD COLUMN profile TEXT NOT NULL DEFAULT '{}'`);
 }
+
+if (!columnExists('document_types', 'template')) {
+  db.exec(`ALTER TABLE document_types ADD COLUMN template TEXT NOT NULL DEFAULT 'letter'`);
+}

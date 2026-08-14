@@ -11,6 +11,7 @@ interface SeedDocType {
   fields: FieldConfig[];
   system_prompt: string;
   output_format: 'markdown' | 'plain';
+  template?: 'letter' | 'generic';
   writer_slug: string | null;
   reviewer_slug: string | null;
 }
@@ -296,8 +297,8 @@ export function seedDocumentTypes() {
   );
 
   const stmt = db.prepare(
-    `INSERT INTO document_types (name, slug, description, category, icon, regions, countries, credits_cost, fields, system_prompt, output_format, language, writer_agent_id, reviewer_agent_id, localizer_agent_id, is_active)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)`
+    `INSERT INTO document_types (name, slug, description, category, icon, regions, countries, credits_cost, fields, system_prompt, output_format, template, language, writer_agent_id, reviewer_agent_id, localizer_agent_id, is_active)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)`
   );
 
   const allRegions = JSON.stringify(REGIONS_NAMES());
@@ -316,6 +317,7 @@ export function seedDocumentTypes() {
       JSON.stringify(dt.fields),
       dt.system_prompt,
       dt.output_format,
+      dt.template ?? 'letter',
       'fr',
       dt.writer_slug ? (writerBySlug.get(dt.writer_slug) ?? null) : null,
       dt.reviewer_slug ? (writerBySlug.get(dt.reviewer_slug) ?? null) : null,
