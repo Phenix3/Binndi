@@ -5,23 +5,59 @@ import type { Document as DocRecord, DocumentType } from '../types.js';
 function simpleMarkdownToHtml(md: string): string {
   const escape = (s: string) =>
     s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  let html = escape(md);
-  html = html.replace(/^### (.+)$/gm, '<h3>$1</h3>');
-  html = html.replace(/^## (.+)$/gm, '<h2>$1</h2>');
-  html = html.replace(/^# (.+)$/gm, '<h1>$1</h1>');
-  html = html.replace(/^\s*\*\s+(.+)$/gm, '<li>$1</li>');
-  html = html.replace(/^\s*[-–]\s+(.+)$/gm, '<li>$1</li>');
-  html = html.replace(/^(\d+)\.\s+(.+)$/gm, '<li>$1. $2</li>');
-  html = html.replace(/(<li>.*<\/li>(\s*<li>.*<\/li>)+)/gs, '<ul>$1</ul>');
-  html = html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-  html = html.replace(/(?<!\*)\*([^*]+)\*(?!\*)/g, '<em>$1</em>');
-  html = html.replace(/^(?!<[hlu]|<p|<em|<strong)[^\n]+$/gm, '<p>$&</p>');
-  html = html.replace(/\n{2,}/g, '</p><p>').replace(/\n/g, '<br/>');
-  return html;
+  const toHtml = (src: string) => {
+    let html = escape(src);
+    html = html.replace(/^### (.+)$/gm, '<h3>$1</h3>');
+    html = html.replace(/^## (.+)$/gm, '<h2>$1</h2>');
+    html = html.replace(/^# (.+)$/gm, '<h1>$1</h1>');
+    html = html.replace(/^\s*\*\s+(.+)$/gm, '<li>$1</li>');
+    html = html.replace(/^\s*[-–]\s+(.+)$/gm, '<li>$1</li>');
+    html = html.replace(/^(\d+)\.\s+(.+)$/gm, '<li>$1. $2</li>');
+    html = html.replace(/(<li>.*<\/li>(\s*<li>.*<\/li>)+)/gs, '<ul>$1</ul>');
+    html = html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+    html = html.replace(/(?<!\*)\*([^*]+)\*(?!\*)/g, '<em>$1</em>');
+    html = html.replace(/^(?!<[hlu]|<p|<em|<strong)[^\n]+$/gm, '<p>$&</p>');
+    html = html.replace(/\n{2,}/g, '</p><p>').replace(/\n/g, '<br/>');
+    return html;
+  };
+
+  // Découpe en segments : les blocs :::right / :::center deviennent des <div> alignés,
+  // leurs marqueurs sont consommés et n'apparaissent jamais dans le HTML final.
+  const segments: { align: 'right' | 'center' | null; body: string[] }[] = [];
+  let current: { align: 'right' | 'center' | null; body: string[] } = { align: null, body: [] };
+  const flush = () => {
+    segments.push(current);
+    current = { align: null, body: [] };
+  };
+  for (const line of md.split('\n')) {
+    const open = line.match(/^:::(right|center)\s*$/);
+    if (open) {
+      if (current.align) flush(); // bloc non fermé : on le clôt par sécurité
+      current.align = open[1] as 'right' | 'center';
+      continue;
+    }
+    if (current.align && /^:::\s*$/.test(line.trim())) {
+      flush();
+      continue;
+    }
+    current.body.push(line);
+  }
+  flush();
+  return segments
+    .map((s) => {
+      const body = toHtml(s.body.join('\n'));
+      if (!s.align) return body;
+      return `<div style="text-align:${s.align}">${body}</div>`;
+    })
+    .join('');
 }
 
 export function toMarkdown(doc: DocRecord): string {
-  return doc.content ?? '';
+  // Les marqueurs de blocs d'alignement sont internes : on les retire de l'export.
+  return (doc.content ?? '')
+    .split('\n')
+    .filter((l) => !/^:::(right|center)?\s*$/.test(l.trim()))
+    .join('\n');
 }
 
 export function toHtml(doc: DocRecord, docType: DocumentType, user: { name: string }, settings: { site_name: string }): string {
@@ -60,10 +96,36 @@ function escapeHtml(s: string): string {
 export async function toDocxBuffer(doc: DocRecord): Promise<Buffer> {
   const lines = (doc.content ?? '').split('\n');
   const children: Paragraph[] = [];
-  for (const raw of lines) {
-    const line = raw.trimEnd();
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i].trimEnd();
+    const blockStart = line.trim().match(/^:::(right|center)$/);
+    if (blockStart) {
+      i++;
+      const alignment = blockStart[1] === 'center' ? AlignmentType.CENTER : AlignmentType.RIGHT;
+      while (i < lines.length) {
+        const innerRaw = lines[i].trimEnd();
+        if (/^:::\s*$/.test(innerRaw.trim())) {
+          i++;
+          break;
+        }
+        const trimmed = innerRaw.trim();
+        if (trimmed) {
+          children.push(new Paragraph({ children: inlineRuns(trimmed), spacing: { after: 140, line: 340 }, alignment }));
+        } else {
+          children.push(new Paragraph({ text: '', spacing: { after: 120 } }));
+        }
+        i++;
+      }
+      continue;
+    }
+    if (/^:::\s*$/.test(line.trim())) {
+      i++; // marqueur de fermeture orphelin : ignoré
+      continue;
+    }
     if (!line.trim()) {
       children.push(new Paragraph({ text: '', spacing: { after: 120 } }));
+      i++;
       continue;
     }
     const trimmed = line.trim();
@@ -81,6 +143,7 @@ export async function toDocxBuffer(doc: DocRecord): Promise<Buffer> {
       const runs = inlineRuns(trimmed);
       children.push(new Paragraph({ children: runs, spacing: { after: 140, line: 340 }, alignment: AlignmentType.JUSTIFIED }));
     }
+    i++;
   }
   const docx = new Document({
     numbering: { config: [{ reference: 'numbered', levels: [{ level: 0, format: 'decimal', text: '%1.', alignment: AlignmentType.START }] }] },
@@ -190,9 +253,9 @@ export async function toPdfBuffer(
     });
   }
 
-  function renderParagraph(text: string) {
+  function renderParagraph(text: string, align: 'left' | 'center' | 'right' | 'justify' = 'justify') {
     pdf.moveDown(0.15);
-    renderRich(richFragments(text), { fontSize: 11, color: '#1f2937', width: bodyWidth, align: 'justify', lineGap: 3 });
+    renderRich(richFragments(text), { fontSize: 11, color: '#1f2937', width: bodyWidth, align, lineGap: 3 });
     pdf.moveDown(0.4);
   }
 
@@ -239,10 +302,37 @@ export async function toPdfBuffer(
   pdf.moveDown(1.1);
 
   const lines = (doc.content ?? '').split('\n');
-  for (const raw of lines) {
+  let i = 0;
+  while (i < lines.length) {
+    const raw = lines[i];
     const trimmed = raw.trim();
+    const blockStart = trimmed.match(/^:::(right|center)$/);
+    if (blockStart) {
+      i++;
+      const align = blockStart[1] === 'center' ? 'center' : 'right';
+      while (i < lines.length) {
+        const innerRaw = lines[i].trimEnd();
+        if (/^:::\s*$/.test(innerRaw.trim())) {
+          i++;
+          break;
+        }
+        const innerTrimmed = innerRaw.trim();
+        if (innerTrimmed) {
+          renderParagraph(innerTrimmed, align);
+        } else {
+          pdf.moveDown(0.35);
+        }
+        i++;
+      }
+      continue;
+    }
+    if (/^:::\s*$/.test(trimmed)) {
+      i++; // marqueur de fermeture orphelin : ignoré
+      continue;
+    }
     if (!trimmed) {
       pdf.moveDown(0.35);
+      i++;
       continue;
     }
     if (trimmed.startsWith('### ')) renderHeading(trimmed.slice(4), 3);
@@ -251,6 +341,7 @@ export async function toPdfBuffer(
     else if (/^[-*•]\s+/.test(trimmed)) renderBullet(trimmed.replace(/^[-*•]\s+/, ''));
     else if (/^\d+\.\s+/.test(trimmed)) renderNumbered(trimmed);
     else renderParagraph(trimmed);
+    i++;
   }
 
   if (!(doc.content ?? '').trim()) renderParagraph(emptyLabel);

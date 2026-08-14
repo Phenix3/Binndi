@@ -25,7 +25,10 @@ Règles de rédaction :
 - Cite des éléments concrets fournis par l'utilisateur sans rien inventer.
 - Si une information manque, écris entre crochets un emplacement à compléter, ex : [Lieu, date].
 - Termine toujours par une formule de politesse adaptée au pays et à la région indiqués.
-- Produis uniquement le contenu du document, sans commentaires introductifs.`,
+- Produis uniquement le contenu du document, sans commentaires introductifs.
+- Mise en page : utilise les blocs d'alignement Markdown « :::right … ::: » pour aligner à droite
+  (en-tête expéditeur : nom, adresse, téléphone, e-mail ; lieu et date) et « :::center … ::: » pour
+  centrer si le type de document l'exige. Jamais de balises HTML de mise en page.`,
     null,
     null,
     0.6,
