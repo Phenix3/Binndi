@@ -1,3 +1,5 @@
+import type { BlockKind } from './services/sections.js';
+
 export type Role = 'admin' | 'user';
 
 export interface User {
@@ -64,12 +66,30 @@ export interface DocumentType {
   system_prompt: string;
   output_format: 'markdown' | 'plain';
   template: 'letter' | 'generic';
+  template_config: TemplateConfig;
   language: string;
   writer_agent_id: number | null;
   reviewer_agent_id: number | null;
   localizer_agent_id: number | null;
   is_active: boolean;
   created_at: string;
+}
+
+export type FontFamily = 'serif' | 'sans';
+
+export interface TemplateConfig {
+  font: {
+    family: FontFamily;
+    size: number; // points (pt)
+    line_height: number;
+  };
+  block_order: BlockKind[];
+  margins_mm: {
+    top: number;
+    bottom: number;
+    left: number;
+    right: number;
+  };
 }
 
 export type FieldType = 'text' | 'textarea' | 'select' | 'date' | 'number';

@@ -144,3 +144,7 @@ if (!columnExists('users', 'profile')) {
 if (!columnExists('document_types', 'template')) {
   db.exec(`ALTER TABLE document_types ADD COLUMN template TEXT NOT NULL DEFAULT 'letter'`);
 }
+
+if (!columnExists('document_types', 'template_config')) {
+  db.exec(`ALTER TABLE document_types ADD COLUMN template_config TEXT NOT NULL DEFAULT '{}'`);
+}

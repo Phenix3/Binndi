@@ -7,6 +7,9 @@ data/*.db-shm
 data/*.db-wal
 data/*.db-journal
 
+# Artefacts de vérification des exports (scripts/verifyTemplateExports.ts)
+data/export-test/
+
 # Environnement
 .env
 .env.*

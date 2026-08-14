@@ -1,6 +1,7 @@
 import { db } from '../db.js';
 import { COUNTRIES, REGIONS } from './countries.js';
-import type { FieldConfig } from '../types.js';
+import { DEFAULT_TEMPLATE_CONFIG, normalizeTemplateConfig, PRESET_ORDERS } from '../services/templateConfig.js';
+import type { FieldConfig, TemplateConfig } from '../types.js';
 
 interface SeedDocType {
   name: string;
@@ -12,6 +13,8 @@ interface SeedDocType {
   system_prompt: string;
   output_format: 'markdown' | 'plain';
   template?: 'letter' | 'generic';
+  // Mise en page propre au type : police, ordre des blocs et marges du gabarit.
+  template_config: TemplateConfig;
   writer_slug: string | null;
   reviewer_slug: string | null;
 }
@@ -42,6 +45,11 @@ const DOC_TYPES: SeedDocType[] = [
     ],
     system_prompt: `Rédige une lettre de motivation professionnelle complète. Mets en valeur le parcours, les compétences et la motivation du candidat avec des arguments concrets issus des informations fournies. Le ton doit être enthousiaste mais professionnel.`,
     output_format: 'markdown',
+    template_config: {
+      font: { family: 'sans', size: 11, line_height: 1.5 },
+      block_order: PRESET_ORDERS.date_top,
+      margins_mm: { top: 22, bottom: 22, left: 20, right: 20 },
+    },
     writer_slug: 'redacteur-administratif',
     reviewer_slug: 'correcteur-formel',
   },
@@ -66,6 +74,11 @@ const DOC_TYPES: SeedDocType[] = [
     ],
     system_prompt: `Rédige une lettre de candidature spontanée formelle. Présente le candidat, son profil et la valeur ajoutée qu'il pourrait apporter à l'organisation, sans référence à une offre précise. Termine par une demande de rendez-vous ou d'entretien.`,
     output_format: 'markdown',
+    template_config: {
+      font: { family: 'sans', size: 11, line_height: 1.5 },
+      block_order: PRESET_ORDERS.date_top,
+      margins_mm: { top: 25, bottom: 25, left: 22, right: 22 },
+    },
     writer_slug: 'redacteur-administratif',
     reviewer_slug: 'correcteur-formel',
   },
@@ -95,6 +108,11 @@ const DOC_TYPES: SeedDocType[] = [
     ],
     system_prompt: `Rédige une demande de congé formelle et respectueuse. Indique le type de congé, la période exacte, le nombre de jours, et propose une solution pour la continuité du service. Reste courtois et professionnel.`,
     output_format: 'markdown',
+    template_config: {
+      font: { family: 'serif', size: 12, line_height: 1.6 },
+      block_order: PRESET_ORDERS.date_bottom,
+      margins_mm: { top: 25, bottom: 25, left: 22, right: 22 },
+    },
     writer_slug: 'redacteur-administratif',
     reviewer_slug: 'correcteur-formel',
   },
@@ -124,6 +142,11 @@ const DOC_TYPES: SeedDocType[] = [
     ],
     system_prompt: `Rédige une demande de bourse d'études complète et convaincante. Présente le parcours académique, la motivation, le projet d'études et l'impact escompté pour la communauté et le pays. Reste sobre et factuel.`,
     output_format: 'markdown',
+    template_config: {
+      font: { family: 'serif', size: 12, line_height: 1.7 },
+      block_order: PRESET_ORDERS.date_bottom,
+      margins_mm: { top: 25, bottom: 25, left: 25, right: 25 },
+    },
     writer_slug: 'redacteur-administratif',
     reviewer_slug: 'correcteur-formel',
   },
@@ -152,6 +175,11 @@ const DOC_TYPES: SeedDocType[] = [
     ],
     system_prompt: `Rédige une demande formelle d'attestation de travail (ou de service fait). Précise la période couverte, l'usage souhaité de l'attestation et propose des modalités de remise. Ton respectueux et administratif.`,
     output_format: 'markdown',
+    template_config: {
+      font: { family: 'serif', size: 12, line_height: 1.5 },
+      block_order: PRESET_ORDERS.date_top,
+      margins_mm: { top: 25, bottom: 25, left: 22, right: 22 },
+    },
     writer_slug: 'redacteur-administratif',
     reviewer_slug: 'correcteur-formel',
   },
@@ -180,6 +208,11 @@ const DOC_TYPES: SeedDocType[] = [
     ],
     system_prompt: `Rédige une lettre de démission claire, courtoise et professionnelle. Mentionne la date de départ et l'engagement à respecter le préavis et faciliter la passation. Ne critique pas l'employeur.`,
     output_format: 'markdown',
+    template_config: {
+      font: { family: 'serif', size: 12, line_height: 1.6 },
+      block_order: PRESET_ORDERS.date_top,
+      margins_mm: { top: 25, bottom: 25, left: 22, right: 22 },
+    },
     writer_slug: 'redacteur-juridique',
     reviewer_slug: 'correcteur-formel',
   },
@@ -213,6 +246,11 @@ const DOC_TYPES: SeedDocType[] = [
     ],
     system_prompt: `Rédige une demande de logement formelle. Présente la situation familiale et financière, le type de logement souhaité et la zone souhaitée. Reste humble, précis et administratif.`,
     output_format: 'markdown',
+    template_config: {
+      font: { family: 'serif', size: 12, line_height: 1.6 },
+      block_order: PRESET_ORDERS.date_bottom,
+      margins_mm: { top: 25, bottom: 25, left: 22, right: 22 },
+    },
     writer_slug: 'redacteur-administratif',
     reviewer_slug: 'correcteur-formel',
   },
@@ -235,6 +273,11 @@ const DOC_TYPES: SeedDocType[] = [
     ],
     system_prompt: `Rédige une lettre de réclamation formelle, ferme et courtoise. Expose les faits de manière objective et chronologique, formule la demande de réparation clairement et fixe un délai raisonnable de réponse. Mentionne la référence si fournie.`,
     output_format: 'markdown',
+    template_config: {
+      font: { family: 'serif', size: 12, line_height: 1.5 },
+      block_order: PRESET_ORDERS.date_top,
+      margins_mm: { top: 20, bottom: 20, left: 20, right: 20 },
+    },
     writer_slug: 'redacteur-juridique',
     reviewer_slug: 'correcteur-formel',
   },
@@ -261,6 +304,11 @@ const DOC_TYPES: SeedDocType[] = [
     ],
     system_prompt: `Rédige une demande de certificat de résidence formelle. Fournis les informations d'état civil et d'adresse, précise l'usage du certificat. Ton respectueux et administratif.`,
     output_format: 'markdown',
+    template_config: {
+      font: { family: 'serif', size: 12, line_height: 1.5 },
+      block_order: PRESET_ORDERS.date_top,
+      margins_mm: { top: 25, bottom: 25, left: 22, right: 22 },
+    },
     writer_slug: 'redacteur-administratif',
     reviewer_slug: 'correcteur-formel',
   },
@@ -283,12 +331,19 @@ const DOC_TYPES: SeedDocType[] = [
     ],
     system_prompt: `Rédige une lettre de recommandation chaleureuse, crédible et structurée. Présente la nature de la relation, les qualités et réalisations concrètes de la personne recommandée, et conclue par une recommandation claire. Reste mesuré et authentique.`,
     output_format: 'markdown',
+    template_config: {
+      font: { family: 'serif', size: 12, line_height: 1.7 },
+      block_order: PRESET_ORDERS.date_top,
+      margins_mm: { top: 25, bottom: 25, left: 22, right: 22 },
+    },
     writer_slug: 'redacteur-administratif',
     reviewer_slug: 'correcteur-formel',
   },
 ];
 
 export function seedDocumentTypes() {
+  backfillDocumentTypeTemplateConfigs();
+
   const count = (db.prepare('SELECT COUNT(*) as c FROM document_types').get() as { c: number }).c;
   if (count > 0) return;
 
@@ -297,8 +352,8 @@ export function seedDocumentTypes() {
   );
 
   const stmt = db.prepare(
-    `INSERT INTO document_types (name, slug, description, category, icon, regions, countries, credits_cost, fields, system_prompt, output_format, template, language, writer_agent_id, reviewer_agent_id, localizer_agent_id, is_active)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)`
+    `INSERT INTO document_types (name, slug, description, category, icon, regions, countries, credits_cost, fields, system_prompt, output_format, template, template_config, language, writer_agent_id, reviewer_agent_id, localizer_agent_id, is_active)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)`
   );
 
   const allRegions = JSON.stringify(REGIONS_NAMES());
@@ -318,11 +373,45 @@ export function seedDocumentTypes() {
       dt.system_prompt,
       dt.output_format,
       dt.template ?? 'letter',
+      JSON.stringify(normalizeTemplateConfig(dt.template_config, dt.template ?? 'letter')),
       'fr',
       dt.writer_slug ? (writerBySlug.get(dt.writer_slug) ?? null) : null,
       dt.reviewer_slug ? (writerBySlug.get(dt.reviewer_slug) ?? null) : null,
       writerBySlug.get('adaptateur-regional') ?? null
     );
+  }
+}
+
+/**
+ * Applique les préréglages de mise en page (template_config) aux types de documents
+ * déjà présents en base dont le slug correspond à un type préchargé.
+ *
+ * Seules les lignes encore au gabarit par défaut (config « {} » non personnalisée) sont
+ * mises à jour, afin de ne pas écraser les réglages effectués via l'espace administrateur.
+ */
+export function backfillDocumentTypeTemplateConfigs() {
+  const rows = db.prepare('SELECT id, slug, template, template_config FROM document_types').all() as {
+    id: number;
+    slug: string;
+    template: string;
+    template_config: string;
+  }[];
+  const presets = new Map(DOC_TYPES.map((dt) => [dt.slug, dt.template_config]));
+  const defaults = new Map(
+    (Object.keys(DEFAULT_TEMPLATE_CONFIG) as string[]).map((template) => [
+      template,
+      JSON.stringify(normalizeTemplateConfig({}, template)),
+    ])
+  );
+  const update = db.prepare('UPDATE document_types SET template_config = ? WHERE id = ?');
+  for (const row of rows) {
+    const preset = presets.get(row.slug);
+    if (!preset) continue;
+    const template = row.template ?? 'letter';
+    const stored = JSON.stringify(normalizeTemplateConfig(JSON.parse(row.template_config || '{}'), template));
+    if (stored === defaults.get(template)) {
+      update.run(JSON.stringify(normalizeTemplateConfig(preset, template)), row.id);
+    }
   }
 }
 

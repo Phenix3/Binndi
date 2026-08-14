@@ -1,5 +1,11 @@
 export type SectionName = 'title' | 'sender' | 'recipient' | 'date' | 'subject' | 'body' | 'closing' | 'signature';
 
+export type BlockKind = 'sender' | 'recipient' | 'date' | 'subject' | 'body' | 'closing' | 'signature';
+
+export const BLOCK_KINDS: BlockKind[] = ['sender', 'recipient', 'date', 'subject', 'body', 'closing', 'signature'];
+
+export const isBlockKind = (v: unknown): v is BlockKind => BLOCK_KINDS.includes(v as BlockKind);
+
 export type DocSections = Partial<Record<SectionName, string[]>>;
 
 const SECTION_NAMES: SectionName[] = ['title', 'sender', 'recipient', 'date', 'subject', 'body', 'closing', 'signature'];

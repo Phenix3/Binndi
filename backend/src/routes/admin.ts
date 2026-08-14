@@ -5,6 +5,7 @@ import { requireAuth, requireAdmin } from '../middleware/auth.js';
 import { setSetting, getSettings, listCurrencies } from '../services/settings.js';
 import { listAvailableModels } from '../services/ai.js';
 import { REGIONS } from '../data/countries.js';
+import { normalizeTemplateConfig } from '../services/templateConfig.js';
 import type { FieldConfig, Agent, Currency } from '../types.js';
 
 const router = Router();
@@ -17,6 +18,7 @@ function parseDocType(row: Record<string, unknown>) {
     regions: JSON.parse(String(row.regions)),
     countries: JSON.parse(String(row.countries)),
     fields: JSON.parse(String(row.fields)),
+    template_config: normalizeTemplateConfig(JSON.parse(String(row.template_config ?? '{}')), String(row.template ?? 'letter')),
   };
 }
 
@@ -29,6 +31,27 @@ const fieldSchema = z.object({
   help: z.string().optional(),
   options: z.array(z.object({ label: z.string(), value: z.string() })).optional(),
   default: z.string().optional(),
+});
+
+// Config de mise en page partielle acceptée : les valeurs manquantes sont complétées
+// par normalizeTemplateConfig() au moment de l'enregistrement.
+const templateConfigSchema = z.object({
+  font: z
+    .object({
+      family: z.enum(['serif', 'sans']).optional(),
+      size: z.number().min(8).max(24).optional(),
+      line_height: z.number().min(1).max(2.5).optional(),
+    })
+    .optional(),
+  block_order: z.array(z.enum(['sender', 'recipient', 'date', 'subject', 'body', 'closing', 'signature'])).optional(),
+  margins_mm: z
+    .object({
+      top: z.number().min(5).max(60).optional(),
+      bottom: z.number().min(5).max(60).optional(),
+      left: z.number().min(5).max(60).optional(),
+      right: z.number().min(5).max(60).optional(),
+    })
+    .optional(),
 });
 
 const docTypeSchema = z.object({
@@ -47,6 +70,7 @@ const docTypeSchema = z.object({
   system_prompt: z.string().default(''),
   output_format: z.enum(['markdown', 'plain']).default('markdown'),
   template: z.enum(['letter', 'generic']).default('letter'),
+  template_config: templateConfigSchema.optional(),
   language: z.enum(['fr', 'en']).default('fr'),
   writer_agent_id: z.number().int().nullable().optional(),
   reviewer_agent_id: z.number().int().nullable().optional(),
@@ -69,8 +93,8 @@ router.post('/document-types', (req: Request, res: Response) => {
   }
   const info = db
     .prepare(
-      `INSERT INTO document_types (name, slug, description, category, icon, regions, countries, credits_cost, fields, system_prompt, output_format, template, language, writer_agent_id, reviewer_agent_id, localizer_agent_id, is_active)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+      `INSERT INTO document_types (name, slug, description, category, icon, regions, countries, credits_cost, fields, system_prompt, output_format, template, template_config, language, writer_agent_id, reviewer_agent_id, localizer_agent_id, is_active)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
     )
     .run(
       d.name,
@@ -85,6 +109,7 @@ router.post('/document-types', (req: Request, res: Response) => {
       d.system_prompt,
       d.output_format,
       d.template,
+      JSON.stringify(normalizeTemplateConfig(d.template_config, d.template)),
       d.language,
       d.writer_agent_id ?? null,
       d.reviewer_agent_id ?? null,
@@ -116,6 +141,10 @@ router.patch('/document-types/:id', (req: Request, res: Response) => {
     system_prompt: d.system_prompt ?? current.system_prompt,
     output_format: d.output_format ?? current.output_format,
     template: d.template ?? current.template,
+    template_config: normalizeTemplateConfig(
+      d.template_config ?? JSON.parse(String(current.template_config ?? '{}')),
+      d.template ?? String(current.template ?? 'letter')
+    ),
     language: d.language ?? current.language,
     writer_agent_id: d.writer_agent_id ?? current.writer_agent_id,
     reviewer_agent_id: d.reviewer_agent_id ?? current.reviewer_agent_id,
@@ -123,7 +152,7 @@ router.patch('/document-types/:id', (req: Request, res: Response) => {
     is_active: d.is_active ?? Boolean(current.is_active),
   };
   db.prepare(
-    `UPDATE document_types SET name=?, slug=?, description=?, category=?, icon=?, regions=?, countries=?, credits_cost=?, fields=?, system_prompt=?, output_format=?, template=?, language=?, writer_agent_id=?, reviewer_agent_id=?, localizer_agent_id=?, is_active=? WHERE id=?`
+    `UPDATE document_types SET name=?, slug=?, description=?, category=?, icon=?, regions=?, countries=?, credits_cost=?, fields=?, system_prompt=?, output_format=?, template=?, template_config=?, language=?, writer_agent_id=?, reviewer_agent_id=?, localizer_agent_id=?, is_active=? WHERE id=?`
   ).run(
     merged.name,
     merged.slug,
@@ -137,6 +166,7 @@ router.patch('/document-types/:id', (req: Request, res: Response) => {
     merged.system_prompt,
     merged.output_format,
     merged.template,
+    JSON.stringify(merged.template_config),
     merged.language,
     merged.writer_agent_id ?? null,
     merged.reviewer_agent_id ?? null,

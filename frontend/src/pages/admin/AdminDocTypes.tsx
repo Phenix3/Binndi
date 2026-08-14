@@ -1,13 +1,15 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Plus, Loader2, Trash2, GripVertical, Pencil, FileType2 } from 'lucide-react';
+import { Plus, Loader2, Trash2, GripVertical, Pencil, FileType2, Printer, RotateCcw, ChevronUp, ChevronDown } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useToast } from '../../components/ui/Toast';
 import { Button } from '../../components/ui/Button';
 import { Modal } from '../../components/ui/Modal';
 import { trDb, trDbCat, trDbDesc } from '../../lib/trDb';
 import { REGIONS } from './constants';
-import type { Agent, DocumentType, FieldConfig } from '../../lib/types';
+import { normalizeTemplateConfig, PRESET_ORDERS } from '../../lib/templateConfig';
+import type { BlockKind } from '../../lib/sections';
+import type { Agent, DocumentType, FieldConfig, TemplateConfig } from '../../lib/types';
 
 interface AdminDocType extends DocumentType {
   system_prompt: string;
@@ -132,9 +134,37 @@ function DocTypeModal({
   const [fields, setFields] = useState<FieldConfig[]>(docType?.fields ?? []);
   const [fieldDraft, setFieldDraft] = useState<FieldConfig & { optionsText?: string }>({ name: '', label: '', type: 'text', required: false, optionsText: '' });
   const [is_active, setIsActive] = useState(docType?.is_active ?? true);
+  const [config, setConfig] = useState<TemplateConfig>(() =>
+    normalizeTemplateConfig(docType?.template_config, docType?.template ?? 'letter')
+  );
 
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
     setForm((f) => ({ ...f, [k]: e.target.value }));
+
+  // Changement de gabarit : ré-applique les défauts de mise en page du gabarit choisi.
+  const onTemplateChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const next = e.target.value as 'letter' | 'generic';
+    setForm((f) => ({ ...f, template: next }));
+    setConfig((c) => normalizeTemplateConfig(c, next));
+  };
+
+  const moveBlock = (kind: BlockKind, dir: -1 | 1) => {
+    setConfig((c) => {
+      const idx = c.block_order.indexOf(kind);
+      const target = idx + dir;
+      if (idx < 0 || target < 0 || target >= c.block_order.length) return c;
+      const order = [...c.block_order];
+      [order[idx], order[target]] = [order[target], order[idx]];
+      return { ...c, block_order: order };
+    });
+  };
+
+  const currentPreset: 'date_top' | 'date_bottom' | 'custom' =
+    PRESET_ORDERS.date_top.every((k, i) => config.block_order[i] === k)
+      ? 'date_top'
+      : PRESET_ORDERS.date_bottom.every((k, i) => config.block_order[i] === k)
+        ? 'date_bottom'
+        : 'custom';
 
   const toggleRegion = (code: string) => {
     setForm((f) => ({
@@ -174,6 +204,10 @@ function DocTypeModal({
         credits_cost: Number(form.credits_cost) || 0,
         fields,
         is_active,
+        template_config: {
+          ...config,
+          block_order: form.template === 'generic' ? ['body'] : config.block_order,
+        },
         writer_agent_id: form.writer_agent_id || null,
         reviewer_agent_id: form.reviewer_agent_id || null,
         localizer_agent_id: form.localizer_agent_id || null,
@@ -227,12 +261,138 @@ function DocTypeModal({
             </div>
             <div>
               <label className="label">{t('admin.docTypes.fieldTemplate')}</label>
-              <select className="input" value={form.template} onChange={set('template')}>
+              <select className="input" value={form.template} onChange={onTemplateChange}>
                 <option value="letter">{t('admin.docTypes.templateLetter')}</option>
                 <option value="generic">{t('admin.docTypes.templateGeneric')}</option>
               </select>
             </div>
           </div>
+        </div>
+
+        <div className="rounded-2xl border border-ink/10 p-4">
+          <p className="mb-1 flex items-center gap-2 text-sm font-bold text-forest-900">
+            <Printer size={16} /> {t('admin.docTypes.layoutTitle')}
+          </p>
+          <p className="mb-4 text-xs text-ink/45">{t('admin.docTypes.layoutHint')}</p>
+
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div>
+              <label className="label">{t('admin.docTypes.fontFamily')}</label>
+              <select
+                className="input"
+                value={config.font.family}
+                onChange={(e) =>
+                  setConfig((c) => ({ ...c, font: { ...c.font, family: e.target.value as TemplateConfig['font']['family'] } }))
+                }
+              >
+                <option value="serif">{t('admin.docTypes.fontSerif')}</option>
+                <option value="sans">{t('admin.docTypes.fontSans')}</option>
+              </select>
+            </div>
+            <div>
+              <label className="label">{t('admin.docTypes.fontSize')}</label>
+              <input
+                className="input"
+                type="number"
+                min={8}
+                max={24}
+                value={config.font.size}
+                onChange={(e) =>
+                  setConfig((c) => ({ ...c, font: { ...c.font, size: Number(e.target.value) || c.font.size } }))
+                }
+              />
+            </div>
+            <div>
+              <label className="label">{t('admin.docTypes.lineHeight')}</label>
+              <input
+                className="input"
+                type="number"
+                min={1}
+                max={2.5}
+                step={0.1}
+                value={config.font.line_height}
+                onChange={(e) =>
+                  setConfig((c) => ({
+                    ...c,
+                    font: { ...c.font, line_height: Number(e.target.value) || c.font.line_height },
+                  }))
+                }
+              />
+            </div>
+            <div className="flex items-end">
+              <Button variant="soft" size="sm" onClick={() => setConfig(normalizeTemplateConfig({}, form.template))}>
+                <RotateCcw size={14} /> {t('admin.docTypes.resetLayout')}
+              </Button>
+            </div>
+          </div>
+
+          {form.template === 'letter' && (
+            <div className="mt-4 grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className="label">{t('admin.docTypes.blockOrder')}</label>
+                <select
+                  className="input"
+                  value={currentPreset}
+                  onChange={(e) => {
+                    const preset = e.target.value;
+                    if (preset !== 'custom') setConfig((c) => ({ ...c, block_order: [...PRESET_ORDERS[preset]] }));
+                  }}
+                >
+                  <option value="date_top">{t('admin.docTypes.presetDateTop')}</option>
+                  <option value="date_bottom">{t('admin.docTypes.presetDateBottom')}</option>
+                  <option value="custom">{t('admin.docTypes.presetCustom')}</option>
+                </select>
+                <div className="mt-2 space-y-1.5">
+                  {config.block_order.map((kind, i) => (
+                    <div key={kind} className="flex items-center gap-2 rounded-lg bg-sand-100/70 px-3 py-1.5 text-sm">
+                      <span className="flex-1 text-ink/70">{t(`admin.docTypes.block${kind.charAt(0).toUpperCase()}${kind.slice(1)}`)}</span>
+                      <button
+                        type="button"
+                        disabled={i === 0}
+                        onClick={() => moveBlock(kind, -1)}
+                        className="rounded-md p-1 text-ink/35 transition hover:bg-forest-100 hover:text-forest-700 disabled:opacity-30 disabled:hover:bg-transparent"
+                        title={t('admin.docTypes.moveUp')}
+                      >
+                        <ChevronUp size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={i === config.block_order.length - 1}
+                        onClick={() => moveBlock(kind, 1)}
+                        className="rounded-md p-1 text-ink/35 transition hover:bg-forest-100 hover:text-forest-700 disabled:opacity-30 disabled:hover:bg-transparent"
+                        title={t('admin.docTypes.moveDown')}
+                      >
+                        <ChevronDown size={14} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <label className="label">{t('admin.docTypes.margins')}</label>
+                <div className="grid grid-cols-2 gap-3">
+                  {(['top', 'bottom', 'left', 'right'] as const).map((k) => (
+                    <div key={k}>
+                      <label className="label">{t(`admin.docTypes.margin${k.charAt(0).toUpperCase()}${k.slice(1)}`)}</label>
+                      <input
+                        className="input"
+                        type="number"
+                        min={5}
+                        max={60}
+                        value={config.margins_mm[k]}
+                        onChange={(e) =>
+                          setConfig((c) => ({
+                            ...c,
+                            margins_mm: { ...c.margins_mm, [k]: Number(e.target.value) || c.margins_mm[k] },
+                          }))
+                        }
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         <div>

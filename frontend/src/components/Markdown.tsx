@@ -1,9 +1,12 @@
 import React from 'react';
-import { parseSections, sectionLines, type SectionName } from '../lib/sections';
+import { parseSections, sectionLines, type BlockKind, type SectionName } from '../lib/sections';
+import { normalizeTemplateConfig, FONT_CSS } from '../lib/templateConfig';
+import type { TemplateConfig } from '../lib/types';
 
 // Rendu Markdown minimal et sûr (aucun HTML brut n'est injecté).
 // Gabarit « letter » : le contenu est composé à partir des sections structurées
-// (::sender … ::) ; sinon, rendu Markdown simple.
+// (::sender … ::) dans l'ordre défini par la configuration du type de document ;
+// sinon, rendu Markdown simple. La police et la taille proviennent de la config.
 
 function inline(text: string, keyBase: string): React.ReactNode[] {
   const parts: React.ReactNode[] = [];
@@ -32,7 +35,7 @@ function inline(text: string, keyBase: string): React.ReactNode[] {
 }
 
 // Rendu Markdown simple (gabarit générique ou contenu sans sections).
-function SimpleMarkdown({ content }: { content: string }) {
+function SimpleMarkdown({ content, style }: { content: string; style: React.CSSProperties }) {
   const lines = content.split('\n');
   const elements: React.ReactNode[] = [];
   let listType: 'ul' | 'ol' | null = null;
@@ -89,42 +92,68 @@ function SimpleMarkdown({ content }: { content: string }) {
     pushLine(line);
   }
   flushList();
-  return <div className="rich-body">{elements}</div>;
+  return (
+    <div className="rich-body" style={style}>
+      {elements}
+    </div>
+  );
 }
 
-const LETTER_BLOCKS: { key: SectionName; cls: string }[] = [
-  { key: 'sender', cls: 'letter-sender' },
-  { key: 'recipient', cls: 'letter-recipient' },
-  { key: 'date', cls: 'letter-date' },
-  { key: 'subject', cls: 'letter-subject' },
-  { key: 'body', cls: 'letter-body' },
-  { key: 'closing', cls: 'letter-closing' },
-  { key: 'signature', cls: 'letter-signature' },
-];
+const BLOCK_CLASS: Record<BlockKind, string> = {
+  sender: 'letter-sender',
+  recipient: 'letter-recipient',
+  date: 'letter-date',
+  subject: 'letter-subject',
+  body: 'letter-body',
+  closing: 'letter-closing',
+  signature: 'letter-signature',
+};
 
-function Letter({ content }: { content: string }) {
+function Letter({ content, config }: { content: string; config: TemplateConfig }) {
   const sections = parseSections(content);
+  const style: React.CSSProperties = {
+    fontFamily: FONT_CSS[config.font.family],
+    fontSize: `${config.font.size}pt`,
+    lineHeight: config.font.line_height,
+  };
   const elements: React.ReactNode[] = [];
-  LETTER_BLOCKS.forEach(({ key, cls }) => {
-    const lines = sectionLines(sections, key);
+  config.block_order.forEach((kind, i) => {
+    const lines = sectionLines(sections, kind as SectionName);
     if (lines.length === 0) return;
     elements.push(
-      <div key={key} className={cls}>
-        {lines.map((l, i) => (
-          <p key={i}>{inline(l, `${key}-${i}`)}</p>
+      <div key={`${i}-${kind}`} className={BLOCK_CLASS[kind]}>
+        {lines.map((l, j) => (
+          <p key={j}>{inline(l, `${kind}-${j}`)}</p>
         ))}
       </div>
     );
   });
-  return <div className="doc-letter">{elements}</div>;
+  return (
+    <div className="doc-letter" style={style}>
+      {elements}
+    </div>
+  );
 }
 
-export function Markdown({ content, template = 'letter' }: { content: string; template?: string }) {
+export function Markdown({
+  content,
+  template = 'letter',
+  templateConfig,
+}: {
+  content: string;
+  template?: string;
+  templateConfig?: unknown;
+}) {
+  const config = normalizeTemplateConfig(templateConfig, template);
   const sections = parseSections(content);
   const hasLetterSections = ['sender', 'recipient', 'date', 'subject', 'closing', 'signature'].some(
     (k) => sectionLines(sections, k as SectionName).length > 0
   );
-  const isLetter = template === 'letter' && hasLetterSections;
-  if (isLetter) return <Letter content={content} />;
-  return <SimpleMarkdown content={content} />;
+  const style: React.CSSProperties = {
+    fontFamily: FONT_CSS[config.font.family],
+    fontSize: `${config.font.size}pt`,
+    lineHeight: config.font.line_height,
+  };
+  if (template === 'letter' && hasLetterSections) return <Letter content={content} config={config} />;
+  return <SimpleMarkdown content={content} style={style} />;
 }

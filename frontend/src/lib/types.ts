@@ -1,3 +1,5 @@
+import type { BlockKind } from './sections';
+
 export type Role = 'admin' | 'user';
 
 export interface User {
@@ -57,6 +59,23 @@ export interface Country {
   currency?: Currency | null;
 }
 
+export type FontFamily = 'serif' | 'sans';
+
+export interface TemplateConfig {
+  font: {
+    family: FontFamily;
+    size: number; // points (pt)
+    line_height: number;
+  };
+  block_order: BlockKind[];
+  margins_mm: {
+    top: number;
+    bottom: number;
+    left: number;
+    right: number;
+  };
+}
+
 export type FieldType = 'text' | 'textarea' | 'select' | 'date' | 'number';
 
 export interface FieldConfig {
@@ -82,6 +101,7 @@ export interface DocumentType {
   credits_cost: number;
   fields: FieldConfig[];
   template: 'letter' | 'generic';
+  template_config?: TemplateConfig;
   language: string;
   is_active: boolean;
 }

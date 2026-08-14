@@ -245,7 +245,7 @@ export default function DocumentView() {
               </div>
               <div className="max-h-[65vh] overflow-y-auto p-8 sm:p-10 print:max-h-none print:overflow-visible print:p-0">
                 {tab === 'content' ? (
-                  <Markdown content={doc.content ?? ''} template={docType?.template ?? 'letter'} />
+                  <Markdown content={doc.content ?? ''} template={docType?.template ?? 'letter'} templateConfig={docType?.template_config} />
                 ) : (
                   <div>
                     <div className="grid gap-5 md:grid-cols-2">

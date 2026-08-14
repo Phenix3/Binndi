@@ -1,7 +1,8 @@
 import { Document, Packer, Paragraph, TextRun, HeadingLevel, AlignmentType } from 'docx';
 import PDFDocument from 'pdfkit';
-import type { Document as DocRecord, DocumentType } from '../types.js';
-import { parseSections, sectionLines, toCleanMarkdown } from './sections.js';
+import type { Document as DocRecord, DocumentType, TemplateConfig } from '../types.js';
+import { parseSections, sectionLines, toCleanMarkdown, type BlockKind } from './sections.js';
+import { normalizeTemplateConfig, FONT_MAP, MM_TO_TWIP, MM_TO_PT } from './templateConfig.js';
 
 // ---------- Inline (Markdown -> HTML / runs) ----------
 
@@ -35,27 +36,24 @@ function simpleMarkdownToHtml(md: string): string {
 
 // ---------- Gabarits ----------
 
-type BlockKind = 'sender' | 'recipient' | 'date' | 'subject' | 'body' | 'closing' | 'signature';
-
 interface LetterBlock {
   kind: BlockKind;
   lines: string[];
 }
 
-const BLOCK_ORDER: BlockKind[] = ['sender', 'recipient', 'date', 'subject', 'body', 'closing', 'signature'];
-
 /**
- * Construit les blocs de mise en page à partir du contenu généré et du gabarit du type.
- * Gabarit « letter » : blocs structurés dans l'ordre canonique d'une lettre formelle.
+ * Construit les blocs de mise en page à partir du contenu généré, du gabarit du type
+ * et de sa configuration (ordre vertical configurable).
+ * Gabarit « letter » : blocs structurés dans l'ordre défini par `config.block_order`.
  * Autres gabarits (ou contenu sans sections) : un seul bloc `body` avec tout le contenu.
  */
-function layoutBlocks(content: string, template: string): LetterBlock[] {
+function layoutBlocks(content: string, template: string, config: TemplateConfig): LetterBlock[] {
   if (template !== 'letter') {
     return [{ kind: 'body', lines: toCleanMarkdown(content).split('\n').map((l) => l.trim()).filter(Boolean) }];
   }
   const sections = parseSections(content);
   const blocks: LetterBlock[] = [];
-  for (const kind of BLOCK_ORDER) {
+  for (const kind of config.block_order) {
     const lines = sectionLines(sections, kind);
     if (lines.length > 0) blocks.push({ kind, lines });
   }
@@ -109,10 +107,12 @@ function letterToHtml(blocks: LetterBlock[]): string {
 
 export function toHtml(doc: DocRecord, docType: DocumentType, user: { name: string }, settings: { site_name: string }): string {
   const template = docType.template ?? 'letter';
-  const blocks = layoutBlocks(doc.content ?? '', template);
+  const config = normalizeTemplateConfig(docType.template_config, template);
+  const blocks = layoutBlocks(doc.content ?? '', template, config);
   const isLetter = template === 'letter' && blocks.some((b) => b.kind !== 'body');
   const body = isLetter ? letterToHtml(blocks) : simpleMarkdownToHtml(toCleanMarkdown(doc.content ?? ''));
   const title = doc.title || docType.name;
+  const m = config.margins_mm;
   return `<!DOCTYPE html>
 <html lang="${doc.language}">
 <head>
@@ -120,8 +120,8 @@ export function toHtml(doc: DocRecord, docType: DocumentType, user: { name: stri
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <title>${escapeHtml(title)}</title>
 <style>
-  @page { size: A4; margin: 18mm 16mm; }
-  body { font-family: Georgia, 'Times New Roman', serif; color: #1a2332; max-width: 760px; margin: 0 auto; padding: 24px; line-height: 1.65; font-size: 15px; }
+  @page { size: A4; margin: ${m.top}mm ${m.right}mm ${m.bottom}mm ${m.left}mm; }
+  body { font-family: ${FONT_MAP[config.font.family].css}; color: #1a2332; max-width: 760px; margin: 0 auto; padding: 24px; line-height: ${config.font.line_height}; font-size: ${config.font.size}pt; }
   h1 { font-size: 22px; margin: 8px 0 4px; }
   h2 { font-size: 18px; margin-top: 28px; }
   h3 { font-size: 16px; margin-top: 24px; }
@@ -143,8 +143,9 @@ ${isLetter ? LETTER_HTML_CSS : ''}
 
 // ---------- DOCX ----------
 
-export async function toDocxBuffer(doc: DocRecord, template = 'letter'): Promise<Buffer> {
-  const blocks = layoutBlocks(doc.content ?? '', template);
+export async function toDocxBuffer(doc: DocRecord, template = 'letter', templateConfig?: unknown): Promise<Buffer> {
+  const config = normalizeTemplateConfig(templateConfig, template);
+  const blocks = layoutBlocks(doc.content ?? '', template, config);
   const children: Paragraph[] = [];
 
   const pushBodyLine = (line: string, alignment: (typeof AlignmentType)[keyof typeof AlignmentType]) => {
@@ -185,7 +186,15 @@ export async function toDocxBuffer(doc: DocRecord, template = 'letter'): Promise
     });
   }
 
+  const m = config.margins_mm;
   const docx = new Document({
+    styles: {
+      default: {
+        document: {
+          run: { font: FONT_MAP[config.font.family].docx, size: Math.round(config.font.size * 2) }, // size en demi-points
+        },
+      },
+    },
     numbering: {
       config: [{ reference: 'numbered', levels: [{ level: 0, format: 'decimal', text: '%1.', alignment: AlignmentType.START }] }],
     },
@@ -194,7 +203,12 @@ export async function toDocxBuffer(doc: DocRecord, template = 'letter'): Promise
         properties: {
           page: {
             size: { width: 11906, height: 16838 }, // A4 (twips)
-            margin: { top: 1440, bottom: 1440, left: 1440, right: 1440 }, // ~2,5 cm
+            margin: {
+              top: Math.round(m.top * MM_TO_TWIP),
+              bottom: Math.round(m.bottom * MM_TO_TWIP),
+              left: Math.round(m.left * MM_TO_TWIP),
+              right: Math.round(m.right * MM_TO_TWIP),
+            },
           },
         },
         children,
@@ -220,10 +234,19 @@ export async function toPdfBuffer(
   const generatedLabel = isEn ? 'Generated with' : 'Généré via';
   const emptyLabel = isEn ? 'Empty document.' : 'Document vide.';
 
+  const config = normalizeTemplateConfig(docType.template_config, docType.template ?? 'letter');
+  const PDF_FONT = FONT_MAP[config.font.family].pdf;
+  const marginsPt = {
+    top: Math.round(config.margins_mm.top * MM_TO_PT),
+    bottom: Math.round(config.margins_mm.bottom * MM_TO_PT),
+    left: Math.round(config.margins_mm.left * MM_TO_PT),
+    right: Math.round(config.margins_mm.right * MM_TO_PT),
+  };
+
   const chunks: Buffer[] = [];
   const pdf = new PDFDocument({
     size: 'A4',
-    margins: { top: 92, bottom: 78, left: 64, right: 64 },
+    margins: marginsPt,
     info: {
       Title: doc.title || typeName,
       Author: user.name,
@@ -260,8 +283,8 @@ export async function toPdfBuffer(
   });
   drawChrome();
 
-  const left = 64;
-  const right = pdf.page.width - 64;
+  const left = marginsPt.left;
+  const right = pdf.page.width - marginsPt.right;
   const bodyWidth = right - left;
 
   function richFragments(text: string): Fragment[] {
@@ -291,7 +314,7 @@ export async function toPdfBuffer(
     if (opts.x === undefined) pdf.x = left;
     fragments.forEach((f, i) => {
       const isLast = i === n - 1;
-      pdf.font(f.bold ? 'Helvetica-Bold' : f.italics ? 'Helvetica-Oblique' : 'Helvetica');
+      pdf.font(f.bold ? PDF_FONT.bold : f.italics ? PDF_FONT.italic : PDF_FONT.regular);
       pdf.fontSize(opts.fontSize).fillColor(opts.color);
       const common = { width: opts.width, align: opts.align, lineGap: opts.lineGap, continued: !isLast };
       if (i === 0 && opts.x !== undefined && opts.y !== undefined) {
@@ -304,12 +327,13 @@ export async function toPdfBuffer(
 
   function renderParagraph(text: string, align: 'left' | 'center' | 'right' | 'justify' = 'justify', lead = 0.15, trail = 0.4) {
     pdf.moveDown(lead);
-    renderRich(richFragments(text), { fontSize: 11, color: '#1f2937', width: bodyWidth, align, lineGap: 3 });
+    renderRich(richFragments(text), { fontSize: config.font.size, color: '#1f2937', width: bodyWidth, align, lineGap: 3 });
     pdf.moveDown(trail);
   }
 
   function renderHeading(text: string, level: number) {
-    const sizes = { 1: 16, 2: 13.5, 3: 12 } as const;
+    const base = config.font.size;
+    const sizes = { 1: base + 4, 2: base + 2, 3: base + 0.5 } as const;
     pdf.moveDown(level === 1 ? 0.8 : 0.5);
     renderRich(richFragments(text), { fontSize: sizes[level as 1 | 2 | 3], color: '#1f4d3a', width: bodyWidth, lineGap: 2 });
     pdf.moveDown(level === 1 ? 0.3 : 0.15);
@@ -318,8 +342,8 @@ export async function toPdfBuffer(
   function renderBullet(text: string) {
     pdf.moveDown(0.1);
     const y = pdf.y;
-    pdf.font('Helvetica-Bold').fontSize(11).fillColor('#1f4d3a').text('•', left, y, { lineBreak: false });
-    renderRich(richFragments(text), { x: left + 14, y, fontSize: 11, color: '#1f2937', width: bodyWidth - 14, align: 'justify', lineGap: 3 });
+    pdf.font(PDF_FONT.bold).fontSize(config.font.size).fillColor('#1f4d3a').text('•', left, y, { lineBreak: false });
+    renderRich(richFragments(text), { x: left + 14, y, fontSize: config.font.size, color: '#1f2937', width: bodyWidth - 14, align: 'justify', lineGap: 3 });
     pdf.moveDown(0.2);
   }
 
@@ -328,8 +352,8 @@ export async function toPdfBuffer(
     if (!m) return renderParagraph(text);
     pdf.moveDown(0.1);
     const y = pdf.y;
-    pdf.font('Helvetica-Bold').fontSize(11).fillColor('#1f4d3a').text(`${m[1]}.`, left, y, { lineBreak: false });
-    renderRich(richFragments(m[2]), { x: left + 20, y, fontSize: 11, color: '#1f2937', width: bodyWidth - 20, align: 'justify', lineGap: 3 });
+    pdf.font(PDF_FONT.bold).fontSize(config.font.size).fillColor('#1f4d3a').text(`${m[1]}.`, left, y, { lineBreak: false });
+    renderRich(richFragments(m[2]), { x: left + 20, y, fontSize: config.font.size, color: '#1f2937', width: bodyWidth - 20, align: 'justify', lineGap: 3 });
     pdf.moveDown(0.2);
   }
 
@@ -360,7 +384,7 @@ export async function toPdfBuffer(
   pdf.moveTo(left, pdf.y).lineTo(right, pdf.y).lineWidth(0.9).strokeColor('#d1d5db').stroke();
   pdf.moveDown(1.1);
 
-  const blocks = layoutBlocks(doc.content ?? '', docType.template ?? 'letter');
+  const blocks = layoutBlocks(doc.content ?? '', docType.template ?? 'letter', config);
   for (const block of blocks) {
     const align: 'left' | 'center' | 'right' | 'justify' =
       block.kind === 'sender' || block.kind === 'date' || block.kind === 'signature'
@@ -379,7 +403,7 @@ export async function toPdfBuffer(
       if (block.kind === 'closing' && idx === 0) pdf.moveDown(0.5);
       if (block.kind === 'subject') {
         pdf.moveDown(lead);
-        renderRich([{ text: line, bold: true }], { fontSize: 11, color: '#1f2937', width: bodyWidth, align: 'left', lineGap: 3 });
+        renderRich([{ text: line, bold: true }], { fontSize: config.font.size, color: '#1f2937', width: bodyWidth, align: 'left', lineGap: 3 });
         pdf.moveDown(trail);
       } else {
         renderParagraph(line, align, lead, trail);

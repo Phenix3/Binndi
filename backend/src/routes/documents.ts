@@ -8,6 +8,7 @@ import { hasSufficientCredits, debitUser, refundUser } from '../services/credits
 import { mergeProfileFromDocument } from '../services/profile.js';
 import { runAgentPipeline, extractTitle, type GenerationContext } from '../services/generator.js';
 import { toMarkdown, toHtml, toDocxBuffer, toPdfBuffer } from '../services/export.js';
+import { normalizeTemplateConfig } from '../services/templateConfig.js';
 
 const router = Router();
 
@@ -19,6 +20,7 @@ function getDocType(id: number): DocumentType | null {
     regions: JSON.parse(row.regions as unknown as string),
     countries: JSON.parse(row.countries as unknown as string),
     fields: JSON.parse(row.fields as unknown as string),
+    template_config: normalizeTemplateConfig(JSON.parse((row.template_config as unknown as string) ?? '{}'), row.template),
   };
 }
 
@@ -149,7 +151,7 @@ router.post('/:id/generate', requireAuth, async (req: Request, res: Response) =>
 
   try {
     const { content, trace } = await runAgentPipeline(context);
-    const title = extractTitle(content, docType.name);
+    const title = extractTitle(content, docType.name, doc.data as Record<string, unknown>);
     db.prepare('UPDATE documents SET status = \'generated\', content = ?, title = ?, credits_charged = ?, updated_at = datetime(\'now\') WHERE id = ?').run(
       content,
       title,
@@ -194,7 +196,7 @@ router.get('/:id/export', requireAuth, async (req: Request, res: Response) => {
     return res.send(html);
   }
   if (format === 'docx') {
-    const buffer = await toDocxBuffer(doc, docType?.template ?? 'letter');
+    const buffer = await toDocxBuffer(doc, docType?.template ?? 'letter', docType?.template_config);
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
     res.setHeader('Content-Disposition', `attachment; filename="${basename}-${date}.docx"`);
     return res.send(buffer);
@@ -230,6 +232,7 @@ function fallbackDocType(): DocumentType {
     system_prompt: '',
     output_format: 'markdown',
     template: 'letter',
+    template_config: normalizeTemplateConfig({}, 'letter'),
     language: 'fr',
     writer_agent_id: null,
     reviewer_agent_id: null,

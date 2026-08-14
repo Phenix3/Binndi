@@ -2,6 +2,7 @@ import { db } from '../db.js';
 import type { Agent, DocumentType, Provider } from '../types.js';
 import { generateText, getProvider, AiError } from './ai.js';
 import { getCountry, getRegion } from '../data/countries.js';
+import { parseSections, sectionLines } from './sections.js';
 
 export interface GenerationContext {
   type: DocumentType;
@@ -88,6 +89,7 @@ function formatInstructions(template: string): string {
     `::`,
     `- Toutes les sections doivent être présentes, même courtes.`,
     `- Ne mets AUCUN texte en dehors des sections.`,
+    `- L'ordre des sections importe peu : elles seront repositionnées automatiquement selon le gabarit.`,
     `- N'utilise pas de balises HTML ni les anciens marqueurs d'alignement (:::right, :::center).`,
   ].join('\n');
 }
@@ -162,10 +164,24 @@ export async function runAgentPipeline(ctx: GenerationContext): Promise<{ conten
   return { content, trace };
 }
 
-export function extractTitle(content: string, fallback: string): string {
-  const match = content.match(/^#{1,3}\s+(.+)$/m);
-  if (match && match[1]) {
-    return match[1].replace(/[*_`]/g, '').slice(0, 120);
-  }
-  return fallback;
+/**
+ * Construit un titre personnalisé à partir du contenu généré et des données utilisateur :
+ * 1. la section ::subject (sans le préfixe « Objet : ») si présente ;
+ * 2. sinon un titre Markdown (héritage) ;
+ * 3. sinon le nom du type de document.
+ * Le nom de la personne (nom_complet / recommandé) est ajouté quand il est disponible.
+ */
+export function extractTitle(content: string, fallback: string, data?: Record<string, unknown>): string {
+  const sections = parseSections(content);
+  const subject = sectionLines(sections, 'subject')[0]?.replace(/^Objet\s*:\s*/i, '').trim() ?? '';
+  const heading = content.match(/^#{1,3}\s+(.+)$/m);
+  const base = ((subject.length >= 3 ? subject : heading?.[1]) ?? fallback).replace(/[*_`]/g, '').trim().slice(0, 90) || fallback;
+  const person = extractPersonName(data);
+  return person ? `${base} — ${person}`.slice(0, 140) : base;
+}
+
+function extractPersonName(data?: Record<string, unknown>): string | null {
+  if (!data) return null;
+  const candidate = data.nom_complet ?? data.recommande ?? data.name;
+  return typeof candidate === 'string' && candidate.trim() ? candidate.trim().slice(0, 60) : null;
 }
