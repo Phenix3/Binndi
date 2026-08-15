@@ -2,7 +2,8 @@ import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { db } from '../db.js';
 import { requireAuth, requireAdmin } from '../middleware/auth.js';
-import { setSetting, getSettings, listCurrencies } from '../services/settings.js';
+import { setSetting, getSettings, getSetting, listCurrencies } from '../services/settings.js';
+import { isMailConfigured, sendMail } from '../services/mailer.js';
 import { listAvailableModels } from '../services/ai.js';
 import { REGIONS } from '../data/countries.js';
 import { normalizeTemplateConfig } from '../services/templateConfig.js';
@@ -397,6 +398,13 @@ router.patch('/settings', (req: Request, res: Response) => {
       currency: z.string().min(3).max(8).optional(),
       registration_bonus_credits: z.number().min(0).optional(),
       min_credits_for_generation: z.number().min(0).optional(),
+      rework_refusal_block_threshold: z.number().int().min(0).max(100000).optional(),
+      mail_enabled: z.boolean().optional(),
+      smtp_host: z.string().max(255).optional(),
+      smtp_port: z.number().int().min(1).max(65535).optional(),
+      smtp_user: z.string().max(255).optional(),
+      smtp_pass: z.string().max(255).optional(),
+      smtp_from: z.string().max(255).optional(),
       default_provider_id: z.number().int().nullable().optional(),
       default_writer_agent_id: z.number().int().nullable().optional(),
       default_reviewer_agent_id: z.number().int().nullable().optional(),
@@ -415,6 +423,14 @@ router.patch('/settings', (req: Request, res: Response) => {
   }
   if (s.registration_bonus_credits !== undefined) setSetting('registration_bonus_credits', String(s.registration_bonus_credits));
   if (s.min_credits_for_generation !== undefined) setSetting('min_credits_for_generation', String(s.min_credits_for_generation));
+  if (s.rework_refusal_block_threshold !== undefined) setSetting('rework_refusal_block_threshold', String(s.rework_refusal_block_threshold));
+  if (s.mail_enabled !== undefined) setSetting('mail_enabled', s.mail_enabled ? '1' : '0');
+  if (s.smtp_host !== undefined) setSetting('smtp_host', s.smtp_host);
+  if (s.smtp_port !== undefined) setSetting('smtp_port', String(s.smtp_port));
+  if (s.smtp_user !== undefined) setSetting('smtp_user', s.smtp_user);
+  // Mot de passe SMTP : écriture seule — une valeur vide conserve le mot de passe actuel.
+  if (s.smtp_pass !== undefined && s.smtp_pass !== '') setSetting('smtp_pass', s.smtp_pass);
+  if (s.smtp_from !== undefined) setSetting('smtp_from', s.smtp_from);
   if (s.default_provider_id !== undefined) setSetting('default_provider_id', String(s.default_provider_id ?? ''));
   if (s.default_writer_agent_id !== undefined) setSetting('default_writer_agent_id', String(s.default_writer_agent_id ?? ''));
   if (s.default_reviewer_agent_id !== undefined) setSetting('default_reviewer_agent_id', String(s.default_reviewer_agent_id ?? ''));
@@ -436,7 +452,42 @@ router.get('/rework-refusals', (_req: Request, res: Response) => {
        ORDER BY r.id DESC LIMIT 100`
     )
     .all();
-  res.json({ refusals, total });
+  // Comptabilisation par utilisateur (pour blocage / sanctions) : seuls les utilisateurs
+  // ayant au moins un refus sont listés, du plus récidiviste au moins.
+  const byUser = db
+    .prepare(
+      `SELECT u.id as user_id, u.name, u.email, u.is_active, u.blocked_at, u.block_reason,
+              COUNT(r.id) as refusals,
+              MAX(r.created_at) as last_refusal_at
+       FROM users u
+       JOIN rework_refusals r ON r.user_id = u.id
+       GROUP BY u.id
+       ORDER BY COUNT(r.id) DESC, u.id ASC`
+    )
+    .all();
+  const threshold = Number(getSetting('rework_refusal_block_threshold') ?? 0);
+  res.json({ refusals, total, by_user: byUser, block_threshold: threshold });
+});
+
+// ---------- E-mail : test de configuration ----------
+router.post('/settings/test-email', (req: Request, res: Response) => {
+  const { userId } = req as Request & { userId: number };
+  const user = db.prepare('SELECT name, email FROM users WHERE id = ?').get(userId) as { name: string; email: string } | undefined;
+  if (!user) return res.status(404).json({ error: 'Utilisateur introuvable' });
+  if (!isMailConfigured()) {
+    return res.status(400).json({ error: 'E-mails désactivés ou SMTP non configuré (hôte et expéditeur requis).' });
+  }
+  const siteName = getSetting('site_name') ?? 'AfroDocs';
+  sendMail({
+    to: user.email,
+    subject: `Test — configuration e-mail ${siteName}`,
+    text: 'Cet e-mail confirme que la configuration SMTP fonctionne correctement.',
+  })
+    .then((r) => res.json({ ok: true, channel: r.channel }))
+    .catch((err) => {
+      const message = err instanceof Error ? err.message : String(err);
+      res.status(502).json({ error: `Échec de l'envoi : ${message.slice(0, 300)}` });
+    });
 });
 
 // ---------- Overview ----------

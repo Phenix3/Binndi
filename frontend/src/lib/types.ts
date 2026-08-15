@@ -31,6 +31,12 @@ export interface Settings {
   default_reviewer_agent_id: number | null;
   registration_bonus_credits: number;
   min_credits_for_generation: number;
+  rework_refusal_block_threshold: number;
+  mail_enabled: boolean;
+  smtp_host: string;
+  smtp_port: number;
+  smtp_user: string;
+  smtp_from: string;
   currency: string;
   currency_info: Currency | null;
   pricing_tiers: { min_credits: number; unit_price: number }[];

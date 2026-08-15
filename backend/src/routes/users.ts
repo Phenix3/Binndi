@@ -4,6 +4,8 @@ import { z } from 'zod';
 import { db } from '../db.js';
 import { requireAuth, requireAdmin } from '../middleware/auth.js';
 import { creditUser, debitUser } from '../services/credits.js';
+import { getSetting } from '../services/settings.js';
+import { sendAccountBlockedEmail } from '../services/mailer.js';
 
 const router = Router();
 router.use(requireAuth, requireAdmin);
@@ -51,8 +53,10 @@ router.post('/', (req: Request, res: Response) => {
 
 router.patch('/:id', (req: Request, res: Response) => {
   const id = Number(req.params.id);
-  const existing = db.prepare('SELECT * FROM users WHERE id = ?').get(id) as { id: number } | undefined;
-  if (!existing) return res.status(404).json({ error: 'Utilisateur introuvable' });
+  const user = db.prepare('SELECT id, name, email, is_active FROM users WHERE id = ?').get(id) as
+    | { id: number; name: string; email: string; is_active: number }
+    | undefined;
+  if (!user) return res.status(404).json({ error: 'Utilisateur introuvable' });
 
   const parsed = z
     .object({
@@ -62,6 +66,7 @@ router.patch('/:id', (req: Request, res: Response) => {
       password: z.string().min(8).optional(),
       credits: z.number().min(-1000000).max(1000000).optional(),
       credits_op: z.enum(['set', 'add']).default('set'),
+      block_reason: z.string().max(500).optional(),
     })
     .safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Données invalides' });
@@ -80,6 +85,16 @@ router.patch('/:id', (req: Request, res: Response) => {
   if (parsed.data.is_active !== undefined) {
     updates.push('is_active = ?');
     values.push(parsed.data.is_active ? 1 : 0);
+    // Trace du blocage : motif + date lors d'un blocage manuel, effacement à la réactivation.
+    if (parsed.data.is_active) {
+      updates.push("blocked_at = NULL");
+      updates.push("block_reason = NULL");
+    } else {
+      updates.push("blocked_at = datetime('now')");
+      // Motif personnalisable (page « Refus du harness ») ou motif par défaut.
+      updates.push('block_reason = ?');
+      values.push(parsed.data.block_reason?.trim() || 'Blocage manuel par un administrateur');
+    }
   }
   if (parsed.data.password !== undefined) {
     updates.push('password_hash = ?');
@@ -107,6 +122,22 @@ router.patch('/:id', (req: Request, res: Response) => {
   if (updates.length > 0) {
     db.prepare(`UPDATE users SET ${updates.join(', ')} WHERE id = ?`).run(...values, id);
   }
+
+  // E-mail de blocage lors d'un blocage manuel (transition actif → bloqué uniquement,
+  // pour éviter les doublons) — fire-and-forget : ne doit jamais faire échouer la réponse.
+  if (parsed.data.is_active === false && user.is_active === 1) {
+    const reason = parsed.data.block_reason?.trim() || undefined;
+    sendAccountBlockedEmail({
+      userName: user.name,
+      userEmail: user.email,
+      siteName: getSetting('site_name') ?? 'AfroDocs',
+      blockedBy: 'manual',
+      ...(reason ? { reason } : {}),
+    }).catch((mailErr) => {
+      console.error('[mail] Échec de l\'envoi de l\'e-mail de blocage :', mailErr instanceof Error ? mailErr.message : mailErr);
+    });
+  }
+
   const row = db.prepare('SELECT id, email, name, role, credits, is_active, created_at FROM users WHERE id = ?').get(id);
   res.json({ user: safe(row as never) });
 });

@@ -171,3 +171,12 @@ if (!columnExists('document_types', 'template_config')) {
 if (!columnExists('documents', 'name')) {
   db.exec(`ALTER TABLE documents ADD COLUMN name TEXT NOT NULL DEFAULT ''`);
 }
+
+// Blocage/sanction : motif et date du dernier blocage (manuel ou automatique via le seuil de refus du harness).
+if (!columnExists('users', 'blocked_at')) {
+  db.exec(`ALTER TABLE users ADD COLUMN blocked_at TEXT`);
+}
+
+if (!columnExists('users', 'block_reason')) {
+  db.exec(`ALTER TABLE users ADD COLUMN block_reason TEXT`);
+}
