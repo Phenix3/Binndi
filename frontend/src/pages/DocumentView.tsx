@@ -37,6 +37,9 @@ export default function DocumentView() {
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
   const [trace, setTrace] = useState<{ agent: string; model: string }[]>([]);
+  const [renaming, setRenaming] = useState(false);
+  const [nameDraft, setNameDraft] = useState('');
+  const [savingName, setSavingName] = useState(false);
 
   const load = useCallback(async () => {
     const data = await api.get<{ document: Document; document_type: DocumentType | null }>(`/api/documents/${id}`);
@@ -73,6 +76,26 @@ export default function DocumentView() {
     }
   };
 
+  const saveName = async () => {
+    if (!doc) return;
+    const trimmed = nameDraft.trim();
+    if (trimmed === doc.name) {
+      setRenaming(false);
+      return;
+    }
+    setSavingName(true);
+    try {
+      await api.patch(`/api/documents/${doc.id}`, { name: trimmed });
+      setDoc((d) => (d ? { ...d, name: trimmed } : d));
+      setRenaming(false);
+      push('success', t('docview.nameSaved'));
+    } catch {
+      push('error', t('docview.nameSaveError'));
+    } finally {
+      setSavingName(false);
+    }
+  };
+
   const saveForm = async () => {
     if (!doc) return;
     try {
@@ -90,6 +113,7 @@ export default function DocumentView() {
 
   const isGenerated = doc.status === 'generated' && doc.content;
   const isGenerating = doc.status === 'generating' || generating;
+  const docLabel = doc.name || doc.title;
 
   const statusChip = {
     generated: { label: t('docview.statusGenerated'), cls: 'bg-forest-100 text-forest-700', icon: <CheckCircle2 size={14} /> },
@@ -109,7 +133,33 @@ export default function DocumentView() {
           <span className="grid h-14 w-14 place-items-center rounded-2xl bg-forest-100 text-2xl">{docType?.icon ?? '📄'}</span>
           <div>
             <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="font-display text-2xl font-semibold text-forest-900">{doc.title}</h1>
+              {renaming ? (
+                <input
+                  autoFocus
+                  className="input w-full max-w-md"
+                  value={nameDraft}
+                  maxLength={120}
+                  disabled={savingName}
+                  onChange={(e) => setNameDraft(e.target.value)}
+                  onBlur={saveName}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') saveName();
+                    if (e.key === 'Escape') setRenaming(false);
+                  }}
+                />
+              ) : (
+                <h1 className="font-display text-2xl font-semibold text-forest-900">{docLabel}</h1>
+              )}
+              <button
+                title={t('docview.rename')}
+                className="rounded-lg p-1.5 text-ink/35 transition hover:bg-forest-100 hover:text-forest-700"
+                onClick={() => {
+                  setNameDraft(doc.name || doc.title);
+                  setRenaming(true);
+                }}
+              >
+                <PencilLine size={15} />
+              </button>
               <span className={`badge ${statusChip.cls}`}>{statusChip.icon}{statusChip.label}</span>
             </div>
             <p className="mt-1 text-sm text-ink/50">
@@ -136,7 +186,7 @@ export default function DocumentView() {
               <Button
                 variant="ghost"
                 size="sm"
-                onClick={() => downloadFile(`/api/documents/${doc.id}/export?format=pdf`, `${doc.title}.pdf`)}
+                onClick={() => downloadFile(`/api/documents/${doc.id}/export?format=pdf`, `${docLabel}.pdf`)}
               >
                 <Download size={15} />
                 PDF
@@ -144,7 +194,7 @@ export default function DocumentView() {
               <Button
                 variant="ghost"
                 size="sm"
-                onClick={() => downloadFile(`/api/documents/${doc.id}/export?format=docx`, `${doc.title}.docx`)}
+                onClick={() => downloadFile(`/api/documents/${doc.id}/export?format=docx`, `${docLabel}.docx`)}
               >
                 <Download size={15} />
                 Word
@@ -152,7 +202,7 @@ export default function DocumentView() {
               <Button
                 variant="ghost"
                 size="sm"
-                onClick={() => downloadFile(`/api/documents/${doc.id}/export?format=html`, `${doc.title}.html`)}
+                onClick={() => downloadFile(`/api/documents/${doc.id}/export?format=html`, `${docLabel}.html`)}
               >
                 <Download size={15} />
                 HTML
@@ -160,7 +210,7 @@ export default function DocumentView() {
               <Button
                 variant="ghost"
                 size="sm"
-                onClick={() => downloadFile(`/api/documents/${doc.id}/export?format=markdown`, `${doc.title}.md`)}
+                onClick={() => downloadFile(`/api/documents/${doc.id}/export?format=markdown`, `${docLabel}.md`)}
               >
                 <Download size={15} />
                 Markdown

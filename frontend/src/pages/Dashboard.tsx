@@ -108,13 +108,13 @@ export default function Dashboard() {
             </div>
           ) : (
             <div className="card divide-y divide-ink/5">
-              {(data.documents as { id: number; title: string; type_name: string; type_icon: string; status: string; country: string | null; created_at: string }[]).map((d) => {
+              {(data.documents as { id: number; title: string; name: string; type_name: string; type_icon: string; status: string; country: string | null; created_at: string }[]).map((d) => {
                 const meta = statusMeta[d.status] ?? statusMeta.draft;
                 return (
                   <Link key={d.id} to={`/documents/${d.id}`} className="flex items-center gap-4 px-5 py-4 transition hover:bg-sand-50">
                     <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-forest-100 text-lg">{d.type_icon}</span>
                     <div className="min-w-0 flex-1">
-                      <p className="truncate font-medium text-ink">{d.title}</p>
+                      <p className="truncate font-medium text-ink">{d.name || d.title}</p>
                       <p className="truncate text-xs text-ink/45">
                         {trDb(d.type_name)} {d.country ? `· ${trDb(d.country)}` : ''} · {new Date(d.created_at + 'Z').toLocaleDateString('fr-FR')}
                       </p>

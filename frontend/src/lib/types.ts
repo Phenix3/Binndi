@@ -113,6 +113,7 @@ export interface Document {
   user_id: number;
   document_type_id: number;
   title: string;
+  name: string;
   country: string | null;
   region: string | null;
   data: Record<string, unknown>;
@@ -128,6 +129,7 @@ export interface Document {
 export interface DocumentListItem {
   id: number;
   title: string;
+  name: string;
   status: DocStatus;
   country: string | null;
   region: string | null;

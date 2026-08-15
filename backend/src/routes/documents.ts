@@ -34,7 +34,7 @@ router.get('/', requireAuth, (req: Request, res: Response) => {
   const { userId } = req as Request & { userId: number };
   const rows = db
     .prepare(
-      `SELECT d.id, d.title, d.status, d.country, d.region, d.language, d.credits_charged, d.created_at, d.updated_at,
+      `SELECT d.id, d.title, d.name, d.status, d.country, d.region, d.language, d.credits_charged, d.created_at, d.updated_at,
               dt.name as type_name, dt.icon as type_icon, dt.slug as type_slug
        FROM documents d LEFT JOIN document_types dt ON dt.id = d.document_type_id
        WHERE d.user_id = ? ORDER BY d.id DESC`
@@ -52,10 +52,11 @@ router.post('/', requireAuth, (req: Request, res: Response) => {
       region: z.string().nullable().optional(),
       data: z.record(z.unknown()).optional(),
       language: z.enum(['fr', 'en']).default('fr'),
+      name: z.string().trim().max(120).optional(),
     })
     .safeParse(req.body);
   if (!body.success) return res.status(400).json({ error: body.error.issues[0]?.message ?? 'Données invalides' });
-  const { document_type_id, country, region, data = {}, language } = body.data;
+  const { document_type_id, country, region, data = {}, language, name = '' } = body.data;
 
   const docType = getDocType(document_type_id);
   if (!docType || !docType.is_active) return res.status(404).json({ error: 'Type de document introuvable' });
@@ -63,10 +64,10 @@ router.post('/', requireAuth, (req: Request, res: Response) => {
   const title = `Draft — ${docType.name}`;
   const info = db
     .prepare(
-      `INSERT INTO documents (user_id, document_type_id, title, country, region, data, status, language)
-       VALUES (?,?,?,?,?,?, 'draft', ?)`
+      `INSERT INTO documents (user_id, document_type_id, title, name, country, region, data, status, language)
+       VALUES (?,?,?,?,?,?,?, 'draft', ?)`
     )
-    .run(userId, document_type_id, title, country ?? null, region ?? null, JSON.stringify(data), language);
+    .run(userId, document_type_id, title, name, country ?? null, region ?? null, JSON.stringify(data), language);
 
   mergeProfileFromDocument(userId, docType, data as Record<string, unknown>);
 
@@ -88,7 +89,13 @@ router.patch('/:id', requireAuth, (req: Request, res: Response) => {
   if (!doc) return res.status(404).json({ error: 'Document introuvable' });
   if (doc.status === 'generating') return res.status(409).json({ error: 'Document en cours de génération' });
   const patch = z
-    .object({ data: z.record(z.unknown()).optional(), title: z.string().max(200).optional(), country: z.string().nullable().optional(), region: z.string().nullable().optional() })
+    .object({
+      data: z.record(z.unknown()).optional(),
+      title: z.string().max(200).optional(),
+      name: z.string().trim().max(120).optional(),
+      country: z.string().nullable().optional(),
+      region: z.string().nullable().optional(),
+    })
     .safeParse(req.body);
   if (!patch.success) return res.status(400).json({ error: patch.error.issues[0]?.message ?? 'Données invalides' });
 
@@ -96,12 +103,14 @@ router.patch('/:id', requireAuth, (req: Request, res: Response) => {
   const next = {
     data: patch.data.data ?? JSON.parse(current.data as unknown as string),
     title: patch.data.title ?? current.title,
+    name: patch.data.name !== undefined ? patch.data.name : current.name,
     country: patch.data.country !== undefined ? patch.data.country : current.country,
     region: patch.data.region !== undefined ? patch.data.region : current.region,
   };
-  db.prepare('UPDATE documents SET data = ?, title = ?, country = ?, region = ?, updated_at = datetime(\'now\') WHERE id = ?').run(
+  db.prepare('UPDATE documents SET data = ?, title = ?, name = ?, country = ?, region = ?, updated_at = datetime(\'now\') WHERE id = ?').run(
     JSON.stringify(next.data),
     next.title,
+    next.name,
     next.country,
     next.region,
     doc.id
@@ -186,7 +195,7 @@ router.get('/:id/export', requireAuth, async (req: Request, res: Response) => {
   };
   const site = { site_name: getSiteName() };
 
-  const basename = slugify(doc.title || docType?.name || 'document');
+  const basename = slugify(doc.name || doc.title || docType?.name || 'document');
   const date = new Date().toISOString().slice(0, 10);
 
   if (format === 'html') {

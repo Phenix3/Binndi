@@ -39,7 +39,7 @@ export default function Documents() {
   };
 
   const filtered = (docs ?? []).filter((d) =>
-    (d.title + ' ' + d.type_name + ' ' + (d.country ?? '')).toLowerCase().includes(query.toLowerCase())
+    ((d.name || d.title) + ' ' + d.type_name + ' ' + (d.country ?? '')).toLowerCase().includes(query.toLowerCase())
   );
 
   return (
@@ -95,7 +95,7 @@ export default function Documents() {
                         <div className="flex items-center gap-3">
                           <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-forest-100 text-base">{d.type_icon}</span>
                           <div>
-                            <p className="max-w-[260px] truncate font-medium text-ink">{d.title}</p>
+                            <p className="max-w-[260px] truncate font-medium text-ink">{d.name || d.title}</p>
                             <p className="text-xs text-ink/45">{trDb(d.type_name)}</p>
                           </div>
                         </div>
@@ -116,7 +116,7 @@ export default function Documents() {
                               className="rounded-lg p-2 text-ink/40 transition hover:bg-forest-100 hover:text-forest-700"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                downloadFile(`/api/documents/${d.id}/export?format=pdf`, `${d.title}.pdf`);
+                                downloadFile(`/api/documents/${d.id}/export?format=pdf`, `${d.name || d.title}.pdf`);
                               }}
                             >
                               <FileText size={16} />
@@ -128,7 +128,7 @@ export default function Documents() {
                               className="rounded-lg p-2 text-ink/40 transition hover:bg-forest-100 hover:text-forest-700"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                downloadFile(`/api/documents/${d.id}/export?format=docx`, `${d.title}.docx`);
+                                downloadFile(`/api/documents/${d.id}/export?format=docx`, `${d.name || d.title}.docx`);
                               }}
                             >
                               <Download size={16} />

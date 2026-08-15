@@ -31,6 +31,7 @@ export default function DocumentWizard() {
   const [country, setCountry] = useState('');
   const [values, setValues] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [docName, setDocName] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [showOptional, setShowOptional] = useState(false);
 
@@ -67,6 +68,7 @@ export default function DocumentWizard() {
     setSelectedType(t);
     setValues({});
     setErrors({});
+    setDocName('');
     setStep(2);
   };
 
@@ -111,6 +113,7 @@ export default function DocumentWizard() {
         country: country || null,
         region: region || null,
         data: values,
+        name: docName.trim(),
       });
       push('info', t('wizard.draftCreated'));
       refreshUser();
@@ -290,6 +293,19 @@ export default function DocumentWizard() {
               <p className="shrink-0 text-xs font-medium text-ink/50">
                 {t('wizard.fieldsProgress', { filled: filledCount, total: selectedType.fields.length })}
               </p>
+            </div>
+
+            <div className="mb-6">
+              <label className="label" htmlFor="doc-name">{t('wizard.docName')}</label>
+              <input
+                id="doc-name"
+                className="input"
+                placeholder={t('wizard.docNamePlaceholder', { type: trDb(selectedType.name) })}
+                maxLength={120}
+                value={docName}
+                onChange={(e) => setDocName(e.target.value)}
+              />
+              <p className="mt-1.5 text-xs text-ink/40">{t('wizard.docNameHint')}</p>
             </div>
 
             <div className="mb-6 flex items-start gap-3 rounded-2xl bg-forest-50 p-4 text-sm text-forest-900">

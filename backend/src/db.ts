@@ -148,3 +148,7 @@ if (!columnExists('document_types', 'template')) {
 if (!columnExists('document_types', 'template_config')) {
   db.exec(`ALTER TABLE document_types ADD COLUMN template_config TEXT NOT NULL DEFAULT '{}'`);
 }
+
+if (!columnExists('documents', 'name')) {
+  db.exec(`ALTER TABLE documents ADD COLUMN name TEXT NOT NULL DEFAULT ''`);
+}
