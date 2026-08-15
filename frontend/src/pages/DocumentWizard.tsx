@@ -7,10 +7,24 @@ import { useAuth } from '../lib/store';
 import { useToast } from '../components/ui/Toast';
 import { Button } from '../components/ui/Button';
 import { Field } from '../components/ui/Field';
-import { trDb, trDbCat, trDbDesc } from '../lib/trDb';
+import { trDb, trDbCat, trDbDesc, trDbOpt } from '../lib/trDb';
 import type { Country, DocumentType, Region } from '../lib/types';
 
 type Step = 1 | 2 | 3;
+
+// Champs « distinctifs » utilisés pour suggérer un nom de document, par type de document.
+const NAME_HINT_FIELDS: Record<string, string[]> = {
+  'lettre-de-motivation': ['entreprise', 'poste'],
+  'demande-emploi': ['entreprise', 'domaine'],
+  'demande-conge': ['type_conge', 'employeur', 'date_debut'],
+  'demande-bourse': ['formation', 'universite'],
+  'demande-attestation': ['employeur', 'usage_attestation'],
+  'lettre-demission': ['employeur', 'motif'],
+  'demande-logement': ['organisme', 'type_logement'],
+  'lettre-reclamation': ['destinataire', 'reference'],
+  'demande-certificat-residence': ['autorite'],
+  'lettre-recommandation': ['recommande'],
+};
 
 export default function DocumentWizard() {
   const { t } = useTranslation();
@@ -32,6 +46,7 @@ export default function DocumentWizard() {
   const [values, setValues] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [docName, setDocName] = useState('');
+  const [docNameTouched, setDocNameTouched] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [showOptional, setShowOptional] = useState(false);
 
@@ -69,6 +84,7 @@ export default function DocumentWizard() {
     setValues({});
     setErrors({});
     setDocName('');
+    setDocNameTouched(false);
     setStep(2);
   };
 
@@ -87,6 +103,28 @@ export default function DocumentWizard() {
 
   const canProceedToForm = selectedType !== null && country !== '';
   const maxCreditsCost = docTypes?.reduce((m, d) => Math.max(m, d.credits_cost), 0) ?? 0;
+
+  // Suggestion de nom : type — information distinctive — pays.
+  const suggestedDocName = useMemo(() => {
+    if (!selectedType) return '';
+    const parts = [trDb(selectedType.name)];
+    for (const name of NAME_HINT_FIELDS[selectedType.slug] ?? []) {
+      const field = selectedType.fields.find((f) => f.name === name);
+      const raw = (values[name] ?? profile[name] ?? field?.default ?? '').toString().trim();
+      if (!raw) continue;
+      parts.push(
+        field?.type === 'select' ? trDbOpt(field.options?.find((o) => o.value === raw)?.label ?? raw) : trDb(raw)
+      );
+      break;
+    }
+    if (country) parts.push(trDb(country));
+    return parts.join(' — ');
+  }, [selectedType, values, profile, country]);
+
+  // Maintient le champ nom synchronisé avec la suggestion tant que l'utilisateur ne l'a pas modifié.
+  useEffect(() => {
+    if (!docNameTouched && step === 3) setDocName(suggestedDocName);
+  }, [suggestedDocName, docNameTouched, step]);
 
   const requiredFields = selectedType?.fields.filter((f) => f.required) ?? [];
   const optionalFields = selectedType?.fields.filter((f) => !f.required) ?? [];
@@ -303,9 +341,26 @@ export default function DocumentWizard() {
                 placeholder={t('wizard.docNamePlaceholder', { type: trDb(selectedType.name) })}
                 maxLength={120}
                 value={docName}
-                onChange={(e) => setDocName(e.target.value)}
+                onChange={(e) => {
+                  setDocName(e.target.value);
+                  setDocNameTouched(true);
+                }}
               />
-              <p className="mt-1.5 text-xs text-ink/40">{t('wizard.docNameHint')}</p>
+              <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink/40">
+                <span>{t('wizard.docNameHint')}</span>
+                {docNameTouched && suggestedDocName && docName.trim() !== suggestedDocName && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDocName(suggestedDocName);
+                      setDocNameTouched(false);
+                    }}
+                    className="inline-flex items-center gap-1 font-semibold text-clay-600 underline underline-offset-2 hover:text-clay-700"
+                  >
+                    <Sparkles size={12} /> {t('wizard.useSuggestion')}
+                  </button>
+                )}
+              </p>
             </div>
 
             <div className="mb-6 flex items-start gap-3 rounded-2xl bg-forest-50 p-4 text-sm text-forest-900">
