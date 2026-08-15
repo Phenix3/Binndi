@@ -308,6 +308,15 @@
     "backToDocs": "Mes documents",
     "createdOn": "Créé le {{date}}",
     "regenerate": "Régénérer ({{count}} cr.)",
+    "modify": "Modifier",
+    "modifyTitle": "Demander une modification",
+    "modifyHint": "Décrivez précisément la modification à apporter au document (contenu, ton, style…). Toute demande sans rapport avec le document sera refusée.",
+    "modifyPlaceholder": "Ex. : remplacez « TotalEnergies Cameroun » par « Orange Cameroun », rendez le ton plus formel, raccourcissez le deuxième paragraphe…",
+    "modifyCost": "Coût : {{count}} crédits",
+    "modifySend": "Appliquer la modification",
+    "modifyStep": "Modification",
+    "modifySuccess": "Document modifié avec succès !",
+    "modifyEmptyError": "Décrivez d'abord la modification souhaitée.",
     "print": "Imprimer",
     "retryGeneration": "Réessayer la génération",
     "generateByAi": "Générer par IA",
@@ -354,11 +363,24 @@
       "users": "Utilisateurs",
       "docTypes": "Types de documents",
       "agents": "Agents IA",
+      "reworkRefusals": "Refus du harness",
       "providers": "Fournisseurs IA",
       "packages": "Packs de crédits",
       "currencies": "Devises",
       "settings": "Paramètres",
       "administration": "Administration"
+    },
+    "reworkRefusals": {
+      "title": "Refus hors périmètre du harness",
+      "subtitle": "Demandes de modification refusées par le harness verrouillé (services/rework.ts) — journal d'audit des garde-fous.",
+      "total": "Total des refus",
+      "empty": "Aucun refus enregistré pour l'instant.",
+      "noUser": "Utilisateur supprimé",
+      "table": {
+        "instruction": "Demande",
+        "reason": "Raison du refus",
+        "doc": "Document"
+      }
     },
     "overview": {
       "title": "Vue d'ensemble",

@@ -22,6 +22,7 @@ import AdminProviders from './pages/admin/AdminProviders';
 import AdminPackages from './pages/admin/AdminPackages';
 import AdminCurrencies from './pages/admin/AdminCurrencies';
 import AdminSettings from './pages/admin/AdminSettings';
+import AdminReworkRefusals from './pages/admin/AdminReworkRefusals';
 import AdminLayout from './pages/admin/AdminLayout';
 
 function FullScreenLoader() {
@@ -119,6 +120,7 @@ export default function App() {
         <Route path="providers" element={<AdminProviders />} />
         <Route path="packages" element={<AdminPackages />} />
         <Route path="currencies" element={<AdminCurrencies />} />
+        <Route path="rework-refusals" element={<AdminReworkRefusals />} />
         <Route path="settings" element={<AdminSettings />} />
       </Route>
 

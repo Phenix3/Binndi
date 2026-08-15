@@ -422,6 +422,23 @@ router.patch('/settings', (req: Request, res: Response) => {
   res.json({ settings: getSettings() });
 });
 
+// ---------- Refus du harness (audit) ----------
+router.get('/rework-refusals', (_req: Request, res: Response) => {
+  const total = (db.prepare('SELECT COUNT(*) as c FROM rework_refusals').get() as { c: number }).c;
+  const refusals = db
+    .prepare(
+      `SELECT r.id, r.instruction, r.reason, r.model, r.document_id, r.created_at,
+              u.name as user_name, u.email as user_email,
+              dt.name as type_name
+       FROM rework_refusals r
+       LEFT JOIN users u ON u.id = r.user_id
+       LEFT JOIN document_types dt ON dt.id = r.document_type_id
+       ORDER BY r.id DESC LIMIT 100`
+    )
+    .all();
+  res.json({ refusals, total });
+});
+
 // ---------- Overview ----------
 router.get('/overview', (_req: Request, res: Response) => {
   const users = (db.prepare('SELECT COUNT(*) as c FROM users').get() as { c: number }).c;

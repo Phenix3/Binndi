@@ -40,7 +40,7 @@ function formatContext(ctx: GenerationContext): string {
   return lines.join('\n');
 }
 
-function getAgent(id: number | null): Agent | null {
+export function getAgent(id: number | null): Agent | null {
   if (!id) return null;
   const row = db.prepare('SELECT * FROM agents WHERE id = ?').get(id) as Agent | undefined;
   return row && row.is_active ? row : null;

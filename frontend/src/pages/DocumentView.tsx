@@ -15,6 +15,8 @@ import {
   Clock3,
   Eye,
   Printer,
+  Wand2,
+  X,
 } from 'lucide-react';
 import { api, downloadFile } from '../lib/api';
 import { useToast } from '../components/ui/Toast';
@@ -40,6 +42,10 @@ export default function DocumentView() {
   const [renaming, setRenaming] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
   const [savingName, setSavingName] = useState(false);
+  const [reworkOpen, setReworkOpen] = useState(false);
+  const [reworkText, setReworkText] = useState('');
+  const [reworking, setReworking] = useState(false);
+  const [reworkError, setReworkError] = useState('');
 
   const load = useCallback(async () => {
     const data = await api.get<{ document: Document; document_type: DocumentType | null }>(`/api/documents/${id}`);
@@ -107,12 +113,39 @@ export default function DocumentView() {
     }
   };
 
+  const rework = async () => {
+    if (!doc) return;
+    const instruction = reworkText.trim();
+    if (!instruction) {
+      setReworkError(t('docview.modifyEmptyError'));
+      return;
+    }
+    setReworking(true);
+    setReworkError('');
+    setDoc((d) => (d ? { ...d, status: 'generating', error: null } : d));
+    try {
+      const data = await api.post<{ document: Document; trace: { agent: string; model: string }[] }>(`/api/documents/${doc.id}/rework`, { instruction });
+      setDoc(data.document);
+      setTrace(data.trace ?? []);
+      setReworkOpen(false);
+      setReworkText('');
+      push('success', t('docview.modifySuccess'));
+      setTab('content');
+    } catch (err) {
+      // Refus hors périmètre ou échec : on affiche la raison et on recharge l'état réel.
+      setReworkError((err as Error).message);
+      load();
+    } finally {
+      setReworking(false);
+    }
+  };
+
   if (loading || !doc) {
     return <div className="grid min-h-[50vh] place-items-center"><Loader2 className="animate-spin text-forest-700" /></div>;
   }
 
   const isGenerated = doc.status === 'generated' && doc.content;
-  const isGenerating = doc.status === 'generating' || generating;
+  const isGenerating = doc.status === 'generating' || generating || reworking;
   const docLabel = doc.name || doc.title;
 
   const statusChip = {
@@ -175,6 +208,18 @@ export default function DocumentView() {
         <div className="flex flex-wrap gap-2.5">
           {isGenerated ? (
             <>
+              <Button
+                variant="soft"
+                size="sm"
+                onClick={() => {
+                  setReworkOpen((o) => !o);
+                  setReworkError('');
+                }}
+                disabled={isGenerating}
+              >
+                <Wand2 size={15} />
+                {t('docview.modify')}
+              </Button>
               <Button variant="soft" size="sm" onClick={generate} loading={isGenerating}>
                 <RefreshCw size={15} />
                 {t('docview.regenerate', { count: docType?.credits_cost ?? 0 })}
@@ -226,6 +271,52 @@ export default function DocumentView() {
         </div>
       </div>
 
+      {isGenerated && reworkOpen && !reworking && (
+        <div className="card print:hidden mt-5 p-6 animate-fade-up">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <h2 className="font-display text-lg font-semibold text-forest-900">{t('docview.modifyTitle')}</h2>
+              <p className="mt-1 text-sm text-ink/55">{t('docview.modifyHint')}</p>
+            </div>
+            <button
+              onClick={() => setReworkOpen(false)}
+              className="rounded-lg p-1.5 text-ink/35 transition hover:bg-sand-200 hover:text-ink"
+              title={t('common.cancel')}
+            >
+              <X size={16} />
+            </button>
+          </div>
+          <textarea
+            className="input mt-4 w-full"
+            rows={3}
+            maxLength={2000}
+            placeholder={t('docview.modifyPlaceholder')}
+            value={reworkText}
+            onChange={(e) => setReworkText(e.target.value)}
+          />
+          {reworkError && (
+            <p className="mt-2 flex items-start gap-1.5 text-xs font-medium text-red-600">
+              <AlertTriangle size={13} className="mt-0.5 shrink-0" /> {reworkError}
+            </p>
+          )}
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+            <p className="flex items-center gap-1.5 text-xs text-ink/45">
+              <Coins size={13} className="text-gold-600" />
+              {t('docview.modifyCost', { count: docType?.credits_cost ?? 0 })}
+            </p>
+            <div className="flex gap-2">
+              <Button variant="ghost" size="sm" onClick={() => setReworkOpen(false)}>
+                {t('common.cancel')}
+              </Button>
+              <Button variant="accent" size="sm" loading={reworking} onClick={rework}>
+                <Wand2 size={15} />
+                {t('docview.modifySend')}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {doc.status === 'error' && doc.error && (
         <div className="mt-5 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
           <AlertTriangle size={18} className="mt-0.5 shrink-0" />
@@ -263,7 +354,7 @@ export default function DocumentView() {
             <div className="card p-8">
               <div className="mx-auto max-w-md text-center">
                 <div className="flex justify-center gap-2">
-                  {[t('docview.stepDrafting'), t('docview.stepAdapting'), t('docview.stepReviewing')].map((s, i) => (
+                  {(reworking ? [t('docview.modifyStep')] : [t('docview.stepDrafting'), t('docview.stepAdapting'), t('docview.stepReviewing')]).map((s, i) => (
                     <span key={s} className="flex items-center gap-2 text-xs font-semibold text-ink/50">
                       {i > 0 && <span className="text-ink/20">→</span>}
                       <span className="flex items-center gap-1.5">

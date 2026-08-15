@@ -308,6 +308,15 @@
     "backToDocs": "My documents",
     "createdOn": "Created on {{date}}",
     "regenerate": "Regenerate ({{count}} cr.)",
+    "modify": "Modify",
+    "modifyTitle": "Request a change",
+    "modifyHint": "Describe precisely the change to make to the document (content, tone, style…). Any request unrelated to the document will be refused.",
+    "modifyPlaceholder": "e.g. replace “TotalEnergies Cameroun” with “Orange Cameroun”, make the tone more formal, shorten the second paragraph…",
+    "modifyCost": "Cost: {{count}} credits",
+    "modifySend": "Apply change",
+    "modifyStep": "Modifying",
+    "modifySuccess": "Document updated successfully!",
+    "modifyEmptyError": "Describe the change you want first.",
     "print": "Print",
     "retryGeneration": "Retry generation",
     "generateByAi": "Generate with AI",
@@ -354,11 +363,24 @@
       "users": "Users",
       "docTypes": "Document types",
       "agents": "AI agents",
+      "reworkRefusals": "Harness refusals",
       "providers": "AI providers",
       "packages": "Credit packs",
       "currencies": "Currencies",
       "settings": "Settings",
       "administration": "Administration"
+    },
+    "reworkRefusals": {
+      "title": "Out-of-scope harness refusals",
+      "subtitle": "Change requests refused by the locked harness (services/rework.ts) — guardrail audit log.",
+      "total": "Total refusals",
+      "empty": "No refusals recorded yet.",
+      "noUser": "Deleted user",
+      "table": {
+        "instruction": "Request",
+        "reason": "Refusal reason",
+        "doc": "Document"
+      }
     },
     "overview": {
       "title": "Overview",

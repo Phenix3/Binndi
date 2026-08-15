@@ -111,6 +111,20 @@ Tables : `users`, `providers`, `agents`, `document_types`, `documents`, `credit_
 3. Succès → statut `generated`, contenu + titre extrait du premier heading (`extractTitle`), `credits_charged` = coût du type.
 4. Échec → statut `error`, message stocké, **remboursement automatique** (`refundUser`).
 
+### Modification d'un document — harness VERROUILLÉ (`services/rework.ts`)
+
+`POST /api/documents/:id/rework` (document généré uniquement, coût = `credits_cost`, débit/remboursement comme la génération) permet de demander à l'IA de **modifier** le document existant (contenu, ton, style) au lieu de le régénérer entièrement.
+
+Le prompt système et les garde-fous sont **verrouillés dans le code** (`services/rework.ts`) :
+
+- `REWORK_SYSTEM_PROMPT` est une constante — **jamais** stockée en base (donc pas éditable via l'admin), **jamais** envoyée par le client, et le `system_prompt` de l'agent du type n'est **pas** utilisé.
+- La réponse de l'IA est contrainte à une enveloppe JSON stricte `{"accepted", "reason", "content"}` ; tout JSON mal formé est rejeté côté serveur.
+- `accepted:false` (demande hors périmètre : nouvelle rédaction, question générale, contenu non administratif…) → `400` avec la raison, statut du document restauré, **remboursement**, et **journalisation** dans la table `rework_refusals` (utilisateur, document, type, demande, raison, modèle) — consultable via `GET /api/admin/rework-refusals` et la page admin « Refus du harness ».
+- `validateReworkContent` vérifie la structure du contenu renvoyé (lettre : 7 sections `::...` toutes présentes, aucun texte hors sections ; générique : Markdown simple sans marqueurs) avant écriture en base.
+- Vérifications : `npx tsx scripts/verifyReworkHarness.ts` (fonctions pures, sans IA).
+
+Ne jamais rendre ce prompt ou ces contrôles configurables (UI admin, DB, client).
+
 ### Export (`services/export.ts`)
 
 Formats : `markdown`, `html` (convertisseur maison), `docx` (lib `docx`), `pdf` (lib `pdfkit`, avec en-tête/pied de page). Le routeur `GET /api/documents/:id/export?format=...` fixe `Content-Disposition: attachment`.
@@ -181,7 +195,8 @@ Les **clés API des fournisseurs IA** ne se configurent PAS par variables d'envi
 - **Pas de tests** : vérifier avec les typechecks ; pour les changements backend, `npm --prefix backend run typecheck` ; frontend, `npm --prefix frontend run lint`.
 - **Frontend strict** : `noUnusedLocals`/`noUnusedParameters` — supprimer tout code mort, sinon le typecheck échoue.
 - **Le seed s'exécute à chaque démarrage** : ne pas le rendre destructif ; les blocs sont gardés par des comptages de lignes.
-- **Coût en crédits** : toute génération débite `document_types.credits_cost` et rembourse automatiquement en cas d'échec — ne pas casser cette invariante.
+- **Coût en crédits** : toute génération **et toute modification** (`rework`) débite `document_types.credits_cost` et rembourse automatiquement en cas d'échec (ou de refus hors périmètre pour le rework) — ne pas casser cette invariante.
+- **Harness de modification verrouillé** : le prompt et les contrôles de `services/rework.ts` ne doivent jamais devenir configurables (voir section dédiée).
 - **Sécurité** : mots de passe bcrypt (10 rounds), JWT, rôles, `is_active` vérifié à chaque requête authentifiée, rendu Markdown sécurisé (pas d'HTML brut), clés API jamais renvoyées.
 - **La devise** : le réglage `currency` doit référencer un code existant dans `currencies` (sinon migration forcée vers `XOF` au seed).
 

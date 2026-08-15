@@ -7,6 +7,7 @@ import { getSettings } from '../services/settings.js';
 import { hasSufficientCredits, debitUser, refundUser } from '../services/credits.js';
 import { mergeProfileFromDocument } from '../services/profile.js';
 import { runAgentPipeline, extractTitle, type GenerationContext } from '../services/generator.js';
+import { runRework, ReworkRefusedError, REWORK_MIN_INSTRUCTION, REWORK_MAX_INSTRUCTION } from '../services/rework.js';
 import { toMarkdown, toHtml, toDocxBuffer, toPdfBuffer } from '../services/export.js';
 import { normalizeTemplateConfig } from '../services/templateConfig.js';
 
@@ -173,6 +174,76 @@ router.post('/:id/generate', requireAuth, async (req: Request, res: Response) =>
     const message = err instanceof Error ? err.message : String(err);
     db.prepare('UPDATE documents SET status = \'error\', error = ?, updated_at = datetime(\'now\') WHERE id = ?').run(message, docId);
     refundUser(userId, cost, `Remboursement suite à l'échec de génération « ${docType.name} » (document #${docId})`);
+    const status = (err as { status?: number }).status ?? 500;
+    res.status(status).json({ error: message });
+  }
+});
+
+router.post('/:id/rework', requireAuth, async (req: Request, res: Response) => {
+  const { userId } = req as Request & { userId: number };
+  const docId = Number(req.params.id);
+  const doc = loadDoc(docId, userId);
+  if (!doc) return res.status(404).json({ error: 'Document introuvable' });
+  if (doc.status !== 'generated' || !doc.content) {
+    return res.status(409).json({ error: 'Le document doit être généré avant d\'être modifié.' });
+  }
+
+  const body = z
+    .object({
+      instruction: z
+        .string()
+        .trim()
+        .min(REWORK_MIN_INSTRUCTION, 'Décrivez la modification demandée.')
+        .max(REWORK_MAX_INSTRUCTION, 'Demande de modification trop longue.'),
+    })
+    .safeParse(req.body);
+  if (!body.success) return res.status(400).json({ error: body.error.issues[0]?.message ?? 'Demande invalide' });
+
+  const docType = getDocType(doc.document_type_id);
+  if (!docType || !docType.is_active) return res.status(404).json({ error: 'Type de document introuvable ou désactivé' });
+
+  // Même invariante que la génération : débit avant appel, remboursement automatique en cas d'échec.
+  const settings = getSettings();
+  const cost = docType.credits_cost;
+  if (!hasSufficientCredits(userId, Math.max(settings.min_credits_for_generation, cost))) {
+    return res.status(402).json({ error: 'Crédits insuffisants. Rechargez votre compte depuis la page Tarifs.' });
+  }
+
+  db.prepare('UPDATE documents SET status = \'generating\', error = NULL, updated_at = datetime(\'now\') WHERE id = ?').run(docId);
+  debitUser(userId, cost, `Modification « ${docType.name} » (document #${docId})`);
+
+  try {
+    const { content, trace } = await runRework({
+      type: docType,
+      content: doc.content,
+      country: doc.country,
+      region: doc.region,
+      language: doc.language,
+      instruction: body.data.instruction,
+    });
+    const title = extractTitle(content, docType.name, doc.data as Record<string, unknown>);
+    db.prepare('UPDATE documents SET status = \'generated\', content = ?, title = ?, credits_charged = ?, updated_at = datetime(\'now\') WHERE id = ?').run(
+      content,
+      title,
+      cost,
+      docId
+    );
+    const updated = loadDoc(docId, userId);
+    res.json({ document: updated, trace, credits_charged: cost });
+  } catch (err) {
+    if (err instanceof ReworkRefusedError) {
+      // Demande hors périmètre : on journalise le refus pour l'audit du harness,
+      // on restaure le statut (aucune modification) et on rembourse.
+      db.prepare(
+        'INSERT INTO rework_refusals (user_id, document_id, document_type_id, instruction, reason, model) VALUES (?,?,?,?,?,?)'
+      ).run(userId, doc.id, docType.id, body.data.instruction, err.message, err.model ?? null);
+      db.prepare('UPDATE documents SET status = \'generated\', error = NULL, updated_at = datetime(\'now\') WHERE id = ?').run(docId);
+      refundUser(userId, cost, `Remboursement : demande de modification hors périmètre « ${docType.name} » (document #${docId})`);
+      return res.status(400).json({ error: err.message });
+    }
+    const message = err instanceof Error ? err.message : String(err);
+    db.prepare('UPDATE documents SET status = \'error\', error = ?, updated_at = datetime(\'now\') WHERE id = ?').run(message, docId);
+    refundUser(userId, cost, `Remboursement suite à l'échec de modification « ${docType.name} » (document #${docId})`);
     const status = (err as { status?: number }).status ?? 500;
     res.status(status).json({ error: message });
   }

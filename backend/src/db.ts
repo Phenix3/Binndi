@@ -127,9 +127,28 @@ CREATE TABLE IF NOT EXISTS currencies (
   is_active INTEGER NOT NULL DEFAULT 1
 );
 
+-- Journal d'audit des demandes de modification refusées par le harness verrouillé
+-- (services/rework.ts). Chaque refus hors périmètre est enregistré pour auditer
+-- l'efficacité des garde-fous.
+CREATE TABLE IF NOT EXISTS rework_refusals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  document_id INTEGER,
+  document_type_id INTEGER,
+  instruction TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  model TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY (user_id) REFERENCES users(id),
+  FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE SET NULL,
+  FOREIGN KEY (document_type_id) REFERENCES document_types(id)
+);
+
 CREATE INDEX IF NOT EXISTS idx_documents_user ON documents(user_id);
 CREATE INDEX IF NOT EXISTS idx_documents_type ON documents(document_type_id);
 CREATE INDEX IF NOT EXISTS idx_transactions_user ON transactions(user_id);
+CREATE INDEX IF NOT EXISTS idx_rework_refusals_created ON rework_refusals(created_at);
+CREATE INDEX IF NOT EXISTS idx_rework_refusals_user ON rework_refusals(user_id);
 `);
 
 function columnExists(table: string, column: string): boolean {
