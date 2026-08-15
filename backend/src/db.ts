@@ -149,6 +149,24 @@ CREATE INDEX IF NOT EXISTS idx_documents_type ON documents(document_type_id);
 CREATE INDEX IF NOT EXISTS idx_transactions_user ON transactions(user_id);
 CREATE INDEX IF NOT EXISTS idx_rework_refusals_created ON rework_refusals(created_at);
 CREATE INDEX IF NOT EXISTS idx_rework_refusals_user ON rework_refusals(user_id);
+
+-- Notifications in-app (destinées aux administrateurs) : alerte quand un compte
+-- passe en statut « Averti » ou que son délai de grâce approche de l'expiration.
+-- ref_key permet la déduplication : (user_id, ref_key) est unique, une alerte
+-- donnée (type + cible + cycle d'avertissement) n'est créée qu'une seule fois.
+CREATE TABLE IF NOT EXISTS notifications (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  type TEXT NOT NULL,
+  ref_key TEXT NOT NULL,
+  data TEXT NOT NULL DEFAULT '{}',
+  read_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY (user_id) REFERENCES users(id)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_notifications_user_ref ON notifications(user_id, ref_key);
+CREATE INDEX IF NOT EXISTS idx_notifications_user_created ON notifications(user_id, created_at);
 `);
 
 function columnExists(table: string, column: string): boolean {
@@ -179,4 +197,15 @@ if (!columnExists('users', 'blocked_at')) {
 
 if (!columnExists('users', 'block_reason')) {
   db.exec(`ALTER TABLE users ADD COLUMN block_reason TEXT`);
+}
+
+// Délai de grâce avant blocage automatique : date d'envoi de l'e-mail d'avertissement (une seule fois).
+if (!columnExists('users', 'rework_warned_at')) {
+  db.exec(`ALTER TABLE users ADD COLUMN rework_warned_at TEXT`);
+}
+
+// Délai de grâce : compteur de refus comptabilisés dans la fenêtre d'avertissement
+// courante (remis à zéro à l'avertissement, à l'expiration du délai et à la réactivation).
+if (!columnExists('users', 'rework_grace_count')) {
+  db.exec(`ALTER TABLE users ADD COLUMN rework_grace_count INTEGER NOT NULL DEFAULT 0`);
 }

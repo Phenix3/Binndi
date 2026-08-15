@@ -11,8 +11,24 @@ import documentRoutes from './routes/documents.js';
 import creditRoutes from './routes/credits.js';
 import userRoutes from './routes/users.js';
 import adminRoutes from './routes/admin.js';
+import { sweepGraceExpirations } from './services/notifications.js';
 
 seed();
+
+// Balayage des délais de grâce proches de l'expiration : alerte les admins
+// (in-app + e-mail) quand un compte « Averti » approche de la fin de sa fenêtre.
+// Au démarrage puis toutes les 30 minutes. Ne lève jamais (fire-and-forget).
+const GRACE_SWEEP_INTERVAL_MS = 30 * 60 * 1000;
+function runGraceSweep() {
+  try {
+    const created = sweepGraceExpirations();
+    if (created > 0) console.log(`[notifications] ${created} alerte(s) d'expiration de délai de grâce émise(s).`);
+  } catch (err) {
+    console.error('[notifications] Échec du balayage des expirations :', err instanceof Error ? err.message : err);
+  }
+}
+runGraceSweep();
+setInterval(runGraceSweep, GRACE_SWEEP_INTERVAL_MS);
 
 const app = express();
 app.use(helmet());

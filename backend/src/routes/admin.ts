@@ -7,6 +7,8 @@ import { isMailConfigured, sendMail } from '../services/mailer.js';
 import { listAvailableModels } from '../services/ai.js';
 import { REGIONS } from '../data/countries.js';
 import { normalizeTemplateConfig } from '../services/templateConfig.js';
+import { graceExpiresAt, sanctionStatus } from '../services/sanctions.js';
+import { listNotifications, unreadNotificationsCount, markNotificationRead, markAllNotificationsRead } from '../services/notifications.js';
 import type { FieldConfig, Agent, Currency } from '../types.js';
 
 const router = Router();
@@ -399,6 +401,9 @@ router.patch('/settings', (req: Request, res: Response) => {
       registration_bonus_credits: z.number().min(0).optional(),
       min_credits_for_generation: z.number().min(0).optional(),
       rework_refusal_block_threshold: z.number().int().min(0).max(100000).optional(),
+      rework_refusal_grace_refusals: z.number().int().min(0).max(100000).optional(),
+      rework_refusal_grace_days: z.number().int().min(0).max(3650).optional(),
+      rework_refusal_grace_alert_days: z.number().int().min(0).max(3650).optional(),
       mail_enabled: z.boolean().optional(),
       smtp_host: z.string().max(255).optional(),
       smtp_port: z.number().int().min(1).max(65535).optional(),
@@ -424,6 +429,9 @@ router.patch('/settings', (req: Request, res: Response) => {
   if (s.registration_bonus_credits !== undefined) setSetting('registration_bonus_credits', String(s.registration_bonus_credits));
   if (s.min_credits_for_generation !== undefined) setSetting('min_credits_for_generation', String(s.min_credits_for_generation));
   if (s.rework_refusal_block_threshold !== undefined) setSetting('rework_refusal_block_threshold', String(s.rework_refusal_block_threshold));
+  if (s.rework_refusal_grace_refusals !== undefined) setSetting('rework_refusal_grace_refusals', String(s.rework_refusal_grace_refusals));
+  if (s.rework_refusal_grace_days !== undefined) setSetting('rework_refusal_grace_days', String(s.rework_refusal_grace_days));
+  if (s.rework_refusal_grace_alert_days !== undefined) setSetting('rework_refusal_grace_alert_days', String(s.rework_refusal_grace_alert_days));
   if (s.mail_enabled !== undefined) setSetting('mail_enabled', s.mail_enabled ? '1' : '0');
   if (s.smtp_host !== undefined) setSetting('smtp_host', s.smtp_host);
   if (s.smtp_port !== undefined) setSetting('smtp_port', String(s.smtp_port));
@@ -453,20 +461,68 @@ router.get('/rework-refusals', (_req: Request, res: Response) => {
     )
     .all();
   // Comptabilisation par utilisateur (pour blocage / sanctions) : seuls les utilisateurs
-  // ayant au moins un refus sont listés, du plus récidiviste au moins.
-  const byUser = db
-    .prepare(
-      `SELECT u.id as user_id, u.name, u.email, u.is_active, u.blocked_at, u.block_reason,
-              COUNT(r.id) as refusals,
-              MAX(r.created_at) as last_refusal_at
-       FROM users u
-       JOIN rework_refusals r ON r.user_id = u.id
-       GROUP BY u.id
-       ORDER BY COUNT(r.id) DESC, u.id ASC`
-    )
-    .all();
+  // ayant au moins un refus sont listés, du plus récidiviste au moins. Le statut de
+  // sanction (« Averti » intermédiaire) et la date d'expiration du délai de grâce sont
+  // calculés ici pour que l'UI admin reste cohérente avec la logique de sanctions.
+  const graceDays = Math.max(0, Number(getSetting('rework_refusal_grace_days') ?? 7));
+  const byUser = (
+    db
+      .prepare(
+        `SELECT u.id as user_id, u.name, u.email, u.is_active, u.blocked_at, u.block_reason, u.rework_warned_at, u.rework_grace_count,
+                COUNT(r.id) as refusals,
+                MAX(r.created_at) as last_refusal_at
+         FROM users u
+         JOIN rework_refusals r ON r.user_id = u.id
+         GROUP BY u.id
+         ORDER BY COUNT(r.id) DESC, u.id ASC`
+      )
+      .all() as {
+      user_id: number;
+      name: string;
+      email: string;
+      is_active: number;
+      blocked_at: string | null;
+      block_reason: string | null;
+      rework_warned_at: string | null;
+      rework_grace_count: number;
+      refusals: number;
+      last_refusal_at: string | null;
+    }[]
+  ).map((u) => {
+    const status = sanctionStatus({ is_active: u.is_active, rework_warned_at: u.rework_warned_at }, graceDays);
+    return {
+      ...u,
+      grace_expires_at: graceExpiresAt(u.rework_warned_at, graceDays),
+      sanction_status: status,
+      // Avertissement émis mais délai de grâce expiré (affiché « Actif » mais trace conservée).
+      grace_expired: u.rework_warned_at !== null && status === 'active',
+    };
+  });
   const threshold = Number(getSetting('rework_refusal_block_threshold') ?? 0);
-  res.json({ refusals, total, by_user: byUser, block_threshold: threshold });
+  const graceRefusals = Math.max(0, Number(getSetting('rework_refusal_grace_refusals') ?? 2));
+  res.json({ refusals, total, by_user: byUser, block_threshold: threshold, grace_refusals: graceRefusals, grace_days: graceDays });
+});
+
+// ---------- Notifications admin (in-app) ----------
+router.get('/notifications', (req: Request, res: Response) => {
+  const { userId } = req as Request & { userId: number };
+  res.json({
+    notifications: listNotifications(userId),
+    unread: unreadNotificationsCount(userId),
+  });
+});
+
+router.post('/notifications/read-all', (req: Request, res: Response) => {
+  const { userId } = req as Request & { userId: number };
+  const updated = markAllNotificationsRead(userId);
+  res.json({ ok: true, updated });
+});
+
+router.post('/notifications/:id/read', (req: Request, res: Response) => {
+  const { userId } = req as Request & { userId: number };
+  const id = Number(req.params.id);
+  if (!markNotificationRead(id, userId)) return res.status(404).json({ error: 'Notification introuvable' });
+  res.json({ ok: true });
 });
 
 // ---------- E-mail : test de configuration ----------

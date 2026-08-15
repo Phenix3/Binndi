@@ -30,6 +30,9 @@ export default function AdminSettings() {
     registration_bonus_credits: '0',
     min_credits_for_generation: '1',
     rework_refusal_block_threshold: '0',
+    rework_refusal_grace_refusals: '2',
+    rework_refusal_grace_days: '7',
+    rework_refusal_grace_alert_days: '2',
     mail_enabled: false,
     smtp_host: '',
     smtp_port: '587',
@@ -57,6 +60,9 @@ export default function AdminSettings() {
           registration_bonus_credits: String(settings.registration_bonus_credits),
           min_credits_for_generation: String(settings.min_credits_for_generation),
           rework_refusal_block_threshold: String(settings.rework_refusal_block_threshold ?? 0),
+          rework_refusal_grace_refusals: String(settings.rework_refusal_grace_refusals ?? 2),
+          rework_refusal_grace_days: String(settings.rework_refusal_grace_days ?? 7),
+          rework_refusal_grace_alert_days: String(settings.rework_refusal_grace_alert_days ?? 2),
           mail_enabled: settings.mail_enabled ?? false,
           smtp_host: settings.smtp_host ?? '',
           smtp_port: String(settings.smtp_port ?? 587),
@@ -102,6 +108,9 @@ export default function AdminSettings() {
         registration_bonus_credits: Number(form.registration_bonus_credits) || 0,
         min_credits_for_generation: Number(form.min_credits_for_generation) || 0,
         rework_refusal_block_threshold: Number(form.rework_refusal_block_threshold) || 0,
+        rework_refusal_grace_refusals: Number(form.rework_refusal_grace_refusals) || 0,
+        rework_refusal_grace_days: Number(form.rework_refusal_grace_days) || 0,
+        rework_refusal_grace_alert_days: Number(form.rework_refusal_grace_alert_days) || 0,
         mail_enabled: form.mail_enabled,
         smtp_host: form.smtp_host,
         smtp_port: Number(form.smtp_port) || 587,
@@ -220,6 +229,39 @@ export default function AdminSettings() {
                 onChange={set('rework_refusal_block_threshold')}
               />
               <p className="mt-1.5 text-xs text-ink/45">{t('admin.settings.refusalThresholdHint')}</p>
+            </div>
+            <div>
+              <label className="label flex items-center gap-1.5"><ShieldAlert size={14} /> {t('admin.settings.graceRefusals')}</label>
+              <input
+                className="input"
+                type="number"
+                min={0}
+                value={form.rework_refusal_grace_refusals}
+                onChange={set('rework_refusal_grace_refusals')}
+              />
+              <p className="mt-1.5 text-xs text-ink/45">{t('admin.settings.graceRefusalsHint')}</p>
+            </div>
+            <div>
+              <label className="label flex items-center gap-1.5"><ShieldAlert size={14} /> {t('admin.settings.graceDays')}</label>
+              <input
+                className="input"
+                type="number"
+                min={0}
+                value={form.rework_refusal_grace_days}
+                onChange={set('rework_refusal_grace_days')}
+              />
+              <p className="mt-1.5 text-xs text-ink/45">{t('admin.settings.graceDaysHint')}</p>
+            </div>
+            <div>
+              <label className="label flex items-center gap-1.5"><ShieldAlert size={14} /> {t('admin.settings.graceAlertDays')}</label>
+              <input
+                className="input"
+                type="number"
+                min={0}
+                value={form.rework_refusal_grace_alert_days}
+                onChange={set('rework_refusal_grace_alert_days')}
+              />
+              <p className="mt-1.5 text-xs text-ink/45">{t('admin.settings.graceAlertDaysHint')}</p>
             </div>
           </div>
         </section>

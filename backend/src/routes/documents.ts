@@ -8,7 +8,7 @@ import { hasSufficientCredits, debitUser, refundUser } from '../services/credits
 import { mergeProfileFromDocument } from '../services/profile.js';
 import { runAgentPipeline, extractTitle, type GenerationContext } from '../services/generator.js';
 import { runRework, ReworkRefusedError, REWORK_MIN_INSTRUCTION, REWORK_MAX_INSTRUCTION } from '../services/rework.js';
-import { sendAccountBlockedEmail } from '../services/mailer.js';
+import { applyReworkSanction } from '../services/sanctions.js';
 import { toMarkdown, toHtml, toDocxBuffer, toPdfBuffer } from '../services/export.js';
 import { normalizeTemplateConfig } from '../services/templateConfig.js';
 
@@ -238,29 +238,8 @@ router.post('/:id/rework', requireAuth, async (req: Request, res: Response) => {
       db.prepare(
         'INSERT INTO rework_refusals (user_id, document_id, document_type_id, instruction, reason, model) VALUES (?,?,?,?,?,?)'
       ).run(userId, doc.id, docType.id, body.data.instruction, err.message, err.model ?? null);
-      // Sanction automatique : si le seuil de refus (réglage admin) est atteint, on bloque le compte.
-      const blockThreshold = Number(getSetting('rework_refusal_block_threshold') ?? 0);
-      if (blockThreshold > 0) {
-        const refusalCount = (db.prepare('SELECT COUNT(*) as c FROM rework_refusals WHERE user_id = ?').get(userId) as { c: number }).c;
-        if (refusalCount >= blockThreshold) {
-          const blocked = db
-            .prepare("UPDATE users SET is_active = 0, blocked_at = datetime('now'), block_reason = ? WHERE id = ? AND role != 'admin'")
-            .run('Refus répétés du harness de modification (seuil atteint)', userId);
-          // Notification e-mail à l'utilisateur bloqué (fire-and-forget : ne doit jamais faire échouer la réponse).
-          if (blocked.changes > 0) {
-            const blockedUser = db.prepare('SELECT name, email FROM users WHERE id = ?').get(userId) as { name: string; email: string } | undefined;
-            if (blockedUser) {
-              sendAccountBlockedEmail({
-                userName: blockedUser.name,
-                userEmail: blockedUser.email,
-                siteName: getSiteName(),
-              }).catch((mailErr) => {
-                console.error('[mail] Échec de l\'envoi de l\'e-mail de blocage :', mailErr instanceof Error ? mailErr.message : mailErr);
-              });
-            }
-          }
-        }
-      }
+      // Sanction automatique (délai de grâce + e-mail d'avertissement) — voir services/sanctions.ts.
+      applyReworkSanction(userId);
       db.prepare('UPDATE documents SET status = \'generated\', error = NULL, updated_at = datetime(\'now\') WHERE id = ?').run(docId);
       refundUser(userId, cost, `Remboursement : demande de modification hors périmètre « ${docType.name} » (document #${docId})`);
       return res.status(400).json({ error: err.message });

@@ -133,6 +133,191 @@ export async function sendAccountBlockedEmail(opts: {
   return sendMail(mail);
 }
 
+/**
+ * Compose l'e-mail d'avertissement avant blocage automatique (pur, testable).
+ * Envoyé une seule fois au premier dépassement du seuil de refus : l'utilisateur
+ * dispose encore de `remainingRefusals` dépassements avant le blocage automatique.
+ */
+export function buildAccountWarningMail(opts: {
+  userName: string;
+  userEmail: string;
+  siteName: string;
+  remainingRefusals: number;
+  /** Date ISO d'expiration du délai de grâce, si configuré (mentionnée dans l'e-mail). */
+  graceExpiresAt?: string | null;
+}): { to: string; subject: string; text: string; html: string } {
+  const { userName, userEmail, siteName } = opts;
+  const remainingRefusals = Math.max(1, Math.floor(opts.remainingRefusals));
+  const subject = `Avertissement : votre compte ${siteName} risque d'être bloqué`;
+  const consequence =
+    remainingRefusals === 1
+      ? 'si une nouvelle demande hors périmètre est refusée, votre compte sera automatiquement bloqué.'
+      : `si ${remainingRefusals} nouvelles demandes hors périmètre sont refusées, votre compte sera automatiquement bloqué.`;
+  const expiryLine = opts.graceExpiresAt ? `Vous disposez de ce délai jusqu'au ${formatFrenchDate(opts.graceExpiresAt)}.` : '';
+  const text = [
+    `Bonjour ${userName},`,
+    '',
+    'Plusieurs de vos demandes de modification de document ont été refusées car elles ne concernaient pas le document à modifier (hors périmètre du service).',
+    '',
+    `Ceci est un dernier avertissement : ${consequence}`,
+    ...(expiryLine ? ['', expiryLine] : []),
+    '',
+    'Que faire ?',
+    '- Ne demandez que des modifications directement liées au document affiché.',
+    '- Si vous pensez qu’il s’agit d’une erreur, contactez le support en répondant à cet e-mail.',
+    '',
+    'Nous restons à votre disposition.',
+    `L’équipe ${siteName}`,
+  ].join('\n');
+  const html = [
+    `<p>Bonjour <strong>${escapeHtml(userName)}</strong>,</p>`,
+    `<p>Plusieurs de vos demandes de modification de document ont été refusées car elles ne concernaient pas le document à modifier (hors périmètre du service).</p>`,
+    `<p><strong>Ceci est un dernier avertissement :</strong> ${escapeHtml(consequence)}</p>`,
+    ...(expiryLine ? [`<p>${escapeHtml(expiryLine)}</p>`] : []),
+    '<p><strong>Que faire ?</strong></p>',
+    '<ul>',
+    '<li>Ne demandez que des modifications directement liées au document affiché.</li>',
+    '<li>Si vous pensez qu’il s’agit d’une erreur, contactez le support en répondant à cet e-mail.</li>',
+    '</ul>',
+    `<p>Nous restons à votre disposition.<br>L’équipe ${escapeHtml(siteName)}</p>`,
+  ].join('\n');
+  return { to: userEmail, subject, text, html };
+}
+
+/** Envoie l'e-mail d'avertissement (ne lève jamais : les échecs sont journalisés). */
+export async function sendAccountWarningEmail(opts: {
+  userName: string;
+  userEmail: string;
+  siteName: string;
+  remainingRefusals: number;
+  graceExpiresAt?: string | null;
+}): Promise<SentMail> {
+  const mail = buildAccountWarningMail(opts);
+  return sendMail(mail);
+}
+
+/** Compose l'e-mail de réactivation de compte (pur, testable). */
+export function buildAccountReactivatedMail(opts: {
+  userName: string;
+  userEmail: string;
+  siteName: string;
+}): { to: string; subject: string; text: string; html: string } {
+  const { userName, userEmail, siteName } = opts;
+  const subject = `Votre compte ${siteName} a été réactivé`;
+  const text = [
+    `Bonjour ${userName},`,
+    '',
+    `Bonne nouvelle : votre compte ${siteName} a été réactivé par un administrateur. Vous pouvez de nouveau vous connecter et utiliser le service.`,
+    '',
+    'Que faire ?',
+    '- Connectez-vous avec votre adresse e-mail et votre mot de passe habituels.',
+    '- Si vous pensez qu’il s’agit d’une erreur, contactez le support en répondant à cet e-mail.',
+    '',
+    'Nous restons à votre disposition.',
+    `L’équipe ${siteName}`,
+  ].join('\n');
+  const html = [
+    `<p>Bonjour <strong>${escapeHtml(userName)}</strong>,</p>`,
+    `<p>Bonne nouvelle : votre compte <strong>${escapeHtml(siteName)}</strong> a été réactivé par un administrateur. Vous pouvez de nouveau vous connecter et utiliser le service.</p>`,
+    '<p><strong>Que faire ?</strong></p>',
+    '<ul>',
+    '<li>Connectez-vous avec votre adresse e-mail et votre mot de passe habituels.</li>',
+    '<li>Si vous pensez qu’il s’agit d’une erreur, contactez le support en répondant à cet e-mail.</li>',
+    '</ul>',
+    `<p>Nous restons à votre disposition.<br>L’équipe ${escapeHtml(siteName)}</p>`,
+  ].join('\n');
+  return { to: userEmail, subject, text, html };
+}
+
+/** Envoie l'e-mail de réactivation (ne lève jamais : les échecs sont journalisés). */
+export async function sendAccountReactivatedEmail(opts: {
+  userName: string;
+  userEmail: string;
+  siteName: string;
+}): Promise<SentMail> {
+  const mail = buildAccountReactivatedMail(opts);
+  return sendMail(mail);
+}
+
+/** Compose l'e-mail d'alerte admin « compte passé en Averti » (pur, testable). */
+export function buildAdminUserWarnedMail(opts: {
+  siteName: string;
+  userName: string;
+  userEmail: string;
+  refusals: number;
+  remainingRefusals: number;
+  graceExpiresAt?: string | null;
+}): { subject: string; text: string; html: string } {
+  const { siteName, userName, userEmail } = opts;
+  const remainingRefusals = Math.max(1, Math.floor(opts.remainingRefusals));
+  const subject = `Alerte : ${userName} est passé en statut « Averti »`;
+  const expiryLine = opts.graceExpiresAt
+    ? `Le délai de grâce expire le ${formatFrenchDate(opts.graceExpiresAt)}.`
+    : 'Le délai de grâce est sans expiration.';
+  const consequence =
+    remainingRefusals === 1
+      ? 'le compte sera automatiquement bloqué à la prochaine demande hors périmètre.'
+      : `le compte sera automatiquement bloqué après ${remainingRefusals} nouvelles demandes hors périmètre.`;
+  const text = [
+    'Bonjour,',
+    '',
+    `Le compte « ${userName} » (${userEmail}) a dépassé le seuil de refus du harness de modification (${opts.refusals} refus) et est passé en statut « Averti ».`,
+    '',
+    `Cet avertissement est le dernier : ${consequence}`,
+    expiryLine,
+    '',
+    'Vous pouvez consulter le détail et agir (blocage, réactivation) depuis l’administration : Refus du harness.',
+    '',
+    `L’équipe ${siteName}`,
+  ].join('\n');
+  const html = [
+    '<p>Bonjour,</p>',
+    `<p>Le compte <strong>${escapeHtml(userName)}</strong> (${escapeHtml(userEmail)}) a dépassé le seuil de refus du harness de modification (${opts.refusals} refus) et est passé en statut « Averti ».</p>`,
+    `<p><strong>Cet avertissement est le dernier :</strong> ${escapeHtml(consequence)}</p>`,
+    `<p>${escapeHtml(expiryLine)}</p>`,
+    '<p>Vous pouvez consulter le détail et agir (blocage, réactivation) depuis l’administration : <strong>Refus du harness</strong>.</p>',
+    `<p>L’équipe ${escapeHtml(siteName)}</p>`,
+  ].join('\n');
+  return { subject, text, html };
+}
+
+/** Compose l'e-mail d'alerte admin « délai de grâce proche de l'expiration » (pur, testable). */
+export function buildAdminGraceExpiryMail(opts: {
+  siteName: string;
+  userName: string;
+  userEmail: string;
+  graceExpiresAt: string;
+  daysLeft: number;
+}): { subject: string; text: string; html: string } {
+  const { siteName, userName, userEmail } = opts;
+  const subject = `Alerte : le délai de grâce de ${userName} expire bientôt`;
+  const text = [
+    'Bonjour,',
+    '',
+    `Le délai de grâce du compte « ${userName} » (${userEmail}), passé en statut « Averti », expire le ${formatFrenchDate(opts.graceExpiresAt)} (dans ${opts.daysLeft} j).`,
+    '',
+    'Après cette date, l’avertissement devient caduc et le cycle de sanctions repart de zéro au prochain refus.',
+    '',
+    'Vous pouvez consulter le détail et agir (blocage, réactivation) depuis l’administration : Refus du harness.',
+    '',
+    `L’équipe ${siteName}`,
+  ].join('\n');
+  const html = [
+    '<p>Bonjour,</p>',
+    `<p>Le délai de grâce du compte <strong>${escapeHtml(userName)}</strong> (${escapeHtml(userEmail)}), passé en statut « Averti », expire le <strong>${formatFrenchDate(opts.graceExpiresAt)}</strong> (dans ${opts.daysLeft} j).</p>`,
+    '<p>Après cette date, l’avertissement devient caduc et le cycle de sanctions repart de zéro au prochain refus.</p>',
+    '<p>Vous pouvez consulter le détail et agir (blocage, réactivation) depuis l’administration : <strong>Refus du harness</strong>.</p>',
+    `<p>L’équipe ${escapeHtml(siteName)}</p>`,
+  ].join('\n');
+  return { subject, text, html };
+}
+
+function formatFrenchDate(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
+}
+
 function escapeHtml(s: string): string {
   return s
     .replace(/&/g, '&amp;')

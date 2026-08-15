@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ShieldAlert, ShieldBan, ShieldCheck, Loader2, Coins } from 'lucide-react';
 import { api } from '../../lib/api';
@@ -26,9 +26,16 @@ interface UserRefusals {
   is_active: number;
   blocked_at: string | null;
   block_reason: string | null;
+  rework_warned_at: string | null;
+  rework_grace_count: number;
   refusals: number;
   last_refusal_at: string | null;
+  grace_expires_at: string | null;
+  sanction_status: 'blocked' | 'warned' | 'active';
+  grace_expired: boolean;
 }
+
+type StatusFilter = 'all' | 'active' | 'warned' | 'blocked';
 
 export default function AdminReworkRefusals() {
   const { t } = useTranslation();
@@ -38,7 +45,10 @@ export default function AdminReworkRefusals() {
     total: number;
     by_user: UserRefusals[];
     block_threshold: number;
+    grace_refusals: number;
+    grace_days: number;
   } | null>(null);
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [toggling, setToggling] = useState<number | null>(null);
   const [blockTarget, setBlockTarget] = useState<UserRefusals | null>(null);
   const [blockReason, setBlockReason] = useState('');
@@ -46,7 +56,14 @@ export default function AdminReworkRefusals() {
 
   const load = () => {
     api
-      .get<{ refusals: Refusal[]; total: number; by_user: UserRefusals[]; block_threshold: number }>('/api/admin/rework-refusals')
+      .get<{
+        refusals: Refusal[];
+        total: number;
+        by_user: UserRefusals[];
+        block_threshold: number;
+        grace_refusals: number;
+        grace_days: number;
+      }>('/api/admin/rework-refusals')
       .then(setData)
       .catch(() => setData(null));
   };
@@ -87,6 +104,23 @@ export default function AdminReworkRefusals() {
     }
   };
 
+  const statusCounts = useMemo(() => {
+    const c = { all: 0, active: 0, warned: 0, blocked: 0 };
+    for (const u of data?.by_user ?? []) {
+      c.all += 1;
+      if (u.sanction_status === 'blocked') c.blocked += 1;
+      else if (u.sanction_status === 'warned') c.warned += 1;
+      else c.active += 1;
+    }
+    return c;
+  }, [data]);
+
+  const filteredUsers = useMemo(() => {
+    if (!data) return [];
+    if (statusFilter === 'all') return data.by_user;
+    return data.by_user.filter((u) => u.sanction_status === statusFilter);
+  }, [data, statusFilter]);
+
   if (!data) {
     return <div className="grid place-items-center py-24"><Loader2 className="animate-spin text-forest-700" /></div>;
   }
@@ -117,6 +151,9 @@ export default function AdminReworkRefusals() {
             <p className="font-display text-2xl font-bold text-forest-900">
               {threshold > 0 ? t('admin.reworkRefusals.afterCount', { count: threshold }) : t('admin.reworkRefusals.disabled')}
             </p>
+            {threshold > 0 && data.grace_days > 0 && (
+              <p className="mt-1 text-xs text-ink/45">{t('admin.reworkRefusals.graceInfo', { count: data.grace_refusals, days: data.grace_days })}</p>
+            )}
           </div>
         </div>
       </div>
@@ -125,6 +162,31 @@ export default function AdminReworkRefusals() {
       <div className="mt-8">
         <h2 className="font-display text-lg font-semibold text-forest-900">{t('admin.reworkRefusals.byUserTitle')}</h2>
         <p className="mt-1 text-sm text-ink/50">{t('admin.reworkRefusals.byUserSubtitle')}</p>
+
+        {/* Filtres par statut de sanction */}
+        <div className="mt-4 flex flex-wrap gap-2">
+          {([
+            { key: 'all' as const, label: t('admin.reworkRefusals.filterAll') },
+            { key: 'active' as const, label: t('admin.reworkRefusals.filterActive') },
+            { key: 'warned' as const, label: t('admin.reworkRefusals.filterWarned') },
+            { key: 'blocked' as const, label: t('admin.reworkRefusals.filterBlocked') },
+          ]).map((o) => (
+            <button
+              key={o.key}
+              type="button"
+              onClick={() => setStatusFilter(o.key)}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition ${
+                statusFilter === o.key ? 'bg-forest-800 text-sand-50' : 'bg-sand-100 text-ink/60 hover:bg-sand-200'
+              }`}
+            >
+              {o.label}
+              <span className={`rounded-full px-1.5 text-[10px] leading-4 ${statusFilter === o.key ? 'bg-sand-50/20 text-sand-50' : 'bg-ink/10 text-ink/60'}`}>
+                {statusCounts[o.key]}
+              </span>
+            </button>
+          ))}
+        </div>
+
         <div className="card mt-4 overflow-hidden">
           <table className="table-app w-full">
             <thead>
@@ -137,19 +199,22 @@ export default function AdminReworkRefusals() {
               </tr>
             </thead>
             <tbody>
-              {data.by_user.length === 0 && (
+              {filteredUsers.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="py-12 text-center text-sm text-ink/45">{t('admin.reworkRefusals.byUserEmpty')}</td>
+                  <td colSpan={5} className="py-12 text-center text-sm text-ink/45">
+                    {data.by_user.length === 0 ? t('admin.reworkRefusals.byUserEmpty') : t('admin.reworkRefusals.filterEmpty')}
+                  </td>
                 </tr>
               )}
-              {data.by_user.map((u) => {
-                const blocked = !u.is_active;
+              {filteredUsers.map((u) => {
+                const blocked = u.sanction_status === 'blocked';
+                const warned = u.sanction_status === 'warned';
                 const reached = threshold > 0 && !blocked && u.refusals >= threshold;
                 return (
                   <tr key={u.user_id} className={reached ? 'bg-red-50/60' : ''}>
                     <td>
                       <div className="flex items-center gap-3">
-                        <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-full text-xs font-bold text-sand-50 ${blocked ? 'bg-red-600' : 'bg-forest-800'}`}>
+                        <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-full text-xs font-bold text-sand-50 ${blocked ? 'bg-red-600' : warned ? 'bg-amber-500' : 'bg-forest-800'}`}>
                           {u.name.slice(0, 1).toUpperCase()}
                         </span>
                         <div>
@@ -163,6 +228,7 @@ export default function AdminReworkRefusals() {
                         <ShieldAlert size={14} className={reached ? 'text-red-600' : 'text-clay-500'} />
                         {u.refusals}
                         {reached && <span className="badge bg-red-100 text-red-700">{t('admin.reworkRefusals.thresholdReached')}</span>}
+                        {warned && <span className="badge bg-amber-100 text-amber-700">{t('admin.reworkRefusals.warned')}</span>}
                       </span>
                     </td>
                     <td className="hidden md:table-cell">
@@ -174,6 +240,20 @@ export default function AdminReworkRefusals() {
                           {t('admin.reworkRefusals.statusBlocked')}
                           {u.block_reason && <span className="ml-1 opacity-70">· {u.block_reason}</span>}
                         </span>
+                      ) : warned ? (
+                        <span className="badge bg-amber-100 text-amber-700">
+                          {t('admin.reworkRefusals.statusWarned')}
+                          {u.grace_expires_at && (
+                            <span className="ml-1 opacity-70">
+                              · {t('admin.reworkRefusals.warnedUntil', { date: new Date(u.grace_expires_at).toLocaleDateString('fr-FR') })}
+                              <span className="ml-1">
+                                · {t('admin.reworkRefusals.warnedDaysLeft', { count: Math.max(1, Math.ceil((new Date(u.grace_expires_at).getTime() - Date.now()) / 86400000)) })}
+                              </span>
+                            </span>
+                          )}
+                        </span>
+                      ) : u.grace_expired ? (
+                        <span className="badge bg-sand-200 text-ink/60">{t('admin.reworkRefusals.statusWarningExpired')}</span>
                       ) : (
                         <span className="badge bg-forest-100 text-forest-700">{t('admin.reworkRefusals.statusActive')}</span>
                       )}

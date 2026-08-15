@@ -15,6 +15,8 @@ import {
   ReworkRefusedError,
 } from '../src/services/rework.js';
 import { AiError } from '../src/services/ai.js';
+import { graceExpiresAt, sanctionStatus } from '../src/services/sanctions.js';
+import { buildAdminUserWarnedMail, buildAdminGraceExpiryMail } from '../src/services/mailer.js';
 
 let failed = 0;
 let total = 0;
@@ -170,6 +172,73 @@ check('ReworkRefusedError conserve le modèle IA pour l\'audit', () => {
   if (e.model !== 'gpt-4o-mini') throw new Error('modèle non propagé');
   const empty = new ReworkRefusedError('test');
   if (empty.model !== null) throw new Error('modèle par défaut non null');
+});
+
+// ---- Délai de grâce : expiration temporelle + statut intermédiaire « Averti » ----
+
+check('graceExpiresAt calcule l\'expiration (avertissement + jours)', () => {
+  const exp = graceExpiresAt('2026-08-01 10:00:00', 7);
+  if (exp !== '2026-08-08T10:00:00.000Z') throw new Error(`expiration inattendue : ${exp}`);
+});
+
+check('graceExpiresAt renvoie null sans avertissement', () => {
+  if (graceExpiresAt(null, 7) !== null) throw new Error('non null');
+});
+
+check('graceExpiresAt renvoie null si délai illimité (0 jour)', () => {
+  if (graceExpiresAt('2026-08-01 10:00:00', 0) !== null) throw new Error('non null');
+});
+
+check('sanctionStatus distingue bloqué / averti / actif', () => {
+  const future = new Date(Date.now() + 6 * 86400000).toISOString().replace('T', ' ').slice(0, 19);
+  const past = new Date(Date.now() - 10 * 86400000).toISOString().replace('T', ' ').slice(0, 19);
+  if (sanctionStatus({ is_active: 0, rework_warned_at: null }, 7) !== 'blocked') throw new Error('bloqué non détecté');
+  if (sanctionStatus({ is_active: 1, rework_warned_at: future }, 7) !== 'warned') throw new Error('averti non détecté');
+  if (sanctionStatus({ is_active: 1, rework_warned_at: past }, 7) !== 'active') throw new Error('avertissement expiré non traité');
+  if (sanctionStatus({ is_active: 1, rework_warned_at: null }, 7) !== 'active') throw new Error('actif non détecté');
+});
+
+// ---- Alertes administrateurs (notifications in-app + e-mail) ----
+
+check('e-mail admin « Averti » : contenu et destinataire', () => {
+  const mail = buildAdminUserWarnedMail({
+    siteName: 'AfroDocs',
+    userName: 'Jean Test',
+    userEmail: 'jean@test.com',
+    refusals: 5,
+    remainingRefusals: 2,
+    graceExpiresAt: '2026-08-22T10:00:00.000Z',
+  });
+  if (!mail.subject.includes('Averti')) throw new Error('sujet sans statut Averti');
+  if (!mail.text.includes('jean@test.com')) throw new Error('e-mail utilisateur absent');
+  if (!mail.text.includes('2 nouvelles demandes')) throw new Error('nombre de refus restants absent');
+  if (!mail.text.includes('22 août 2026')) throw new Error('date d\'expiration absente');
+});
+
+check('e-mail admin « délai de grâce expirant » : date et jours restants', () => {
+  const mail = buildAdminGraceExpiryMail({
+    siteName: 'AfroDocs',
+    userName: 'Jean Test',
+    userEmail: 'jean@test.com',
+    graceExpiresAt: '2026-08-22T10:00:00.000Z',
+    daysLeft: 2,
+  });
+  if (!mail.subject.includes('expire bientôt')) throw new Error('sujet inattendu');
+  if (!mail.text.includes('22 août 2026')) throw new Error('date d\'expiration absente');
+  if (!mail.text.includes('dans 2 j')) throw new Error('jours restants absents');
+});
+
+check('e-mail admin « Averti » : singularité (1 refus restant)', () => {
+  const mail = buildAdminUserWarnedMail({
+    siteName: 'AfroDocs',
+    userName: 'Jean Test',
+    userEmail: 'jean@test.com',
+    refusals: 5,
+    remainingRefusals: 1,
+    graceExpiresAt: null,
+  });
+  if (!mail.text.includes('prochaine demande')) throw new Error('singulier non géré');
+  if (!mail.text.includes('sans expiration')) throw new Error('délai illimité non mentionné');
 });
 
 console.log(`\n${total - failed}/${total} vérifications du harness OK.`);

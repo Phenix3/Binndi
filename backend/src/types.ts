@@ -157,6 +157,9 @@ export interface Settings {
   registration_bonus_credits: number;
   min_credits_for_generation: number;
   rework_refusal_block_threshold: number;
+  rework_refusal_grace_refusals: number;
+  rework_refusal_grace_days: number;
+  rework_refusal_grace_alert_days: number;
   mail_enabled: boolean;
   smtp_host: string;
   smtp_port: number;

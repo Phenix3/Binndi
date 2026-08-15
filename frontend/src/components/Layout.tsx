@@ -1,9 +1,11 @@
 import React from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
-import { Sparkles, Coins, LogOut, LayoutDashboard, FileText, Menu, X } from 'lucide-react';
+import { Sparkles, Coins, LogOut, LayoutDashboard, FileText, Menu, X, Bell } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../lib/store';
 import { LangSwitcher } from './ui/LangSwitcher';
+import AdminNotifications from './AdminNotifications';
+import { useAdminNotifications } from '../lib/notifications';
 
 export function Logo({ light }: { light?: boolean }) {
   return (
@@ -23,6 +25,8 @@ export function Navbar() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const [open, setOpen] = React.useState(false);
+  const [notifOpen, setNotifOpen] = React.useState(false);
+  const notif = useAdminNotifications(user?.role === 'admin');
 
   const links = user
     ? [
@@ -71,6 +75,16 @@ export function Navbar() {
           <LangSwitcher />
           {user ? (
             <>
+              {user.role === 'admin' && (
+                <AdminNotifications
+                  notifications={notif.notifications}
+                  unread={notif.unread}
+                  open={notifOpen}
+                  setOpen={setNotifOpen}
+                  markRead={notif.markRead}
+                  markAllRead={notif.markAllRead}
+                />
+              )}
               <div className="flex items-center gap-1.5 rounded-full border border-gold-500/30 bg-gold-400/10 px-3 py-1.5 text-sm font-semibold text-forest-900">
                 <Coins size={15} className="text-gold-600" />
                 {t('nav.creditsBalance', { count: Math.floor(user.credits) })}
@@ -119,9 +133,20 @@ export function Navbar() {
               </Link>
             ))}
             {user?.role === 'admin' && (
-              <Link to="/admin" onClick={close} className="rounded-lg px-3 py-2.5 text-sm font-medium text-ink/70 hover:bg-forest-100">
-                {t('nav.admin')}
-              </Link>
+              <>
+                <Link to="/admin" onClick={close} className="rounded-lg px-3 py-2.5 text-sm font-medium text-ink/70 hover:bg-forest-100">
+                  {t('nav.admin')}
+                </Link>
+                <Link to="/admin/rework-refusals" onClick={close} className="flex items-center gap-2 rounded-lg px-3 py-2.5 text-sm font-medium text-ink/70 hover:bg-forest-100">
+                  <Bell size={15} />
+                  {t('admin.notifications.menuTitle')}
+                  {notif.unread > 0 && (
+                    <span className="grid min-w-[18px] place-items-center rounded-full bg-red-600 px-1 text-[10px] font-bold leading-4 text-white">
+                      {notif.unread > 9 ? '9+' : notif.unread}
+                    </span>
+                  )}
+                </Link>
+              </>
             )}
             <div className="mt-3 flex items-center gap-2 border-t border-ink/5 pt-3">
               <LangSwitcher />

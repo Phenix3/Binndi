@@ -5,7 +5,7 @@ import { db } from '../db.js';
 import { requireAuth, requireAdmin } from '../middleware/auth.js';
 import { creditUser, debitUser } from '../services/credits.js';
 import { getSetting } from '../services/settings.js';
-import { sendAccountBlockedEmail } from '../services/mailer.js';
+import { sendAccountBlockedEmail, sendAccountReactivatedEmail } from '../services/mailer.js';
 
 const router = Router();
 router.use(requireAuth, requireAdmin);
@@ -89,6 +89,9 @@ router.patch('/:id', (req: Request, res: Response) => {
     if (parsed.data.is_active) {
       updates.push("blocked_at = NULL");
       updates.push("block_reason = NULL");
+      // Nouveau cycle de sanctions : l'avertissement (délai de grâce) repart de zéro.
+      updates.push("rework_warned_at = NULL");
+      updates.push("rework_grace_count = 0");
     } else {
       updates.push("blocked_at = datetime('now')");
       // Motif personnalisable (page « Refus du harness ») ou motif par défaut.
@@ -135,6 +138,18 @@ router.patch('/:id', (req: Request, res: Response) => {
       ...(reason ? { reason } : {}),
     }).catch((mailErr) => {
       console.error('[mail] Échec de l\'envoi de l\'e-mail de blocage :', mailErr instanceof Error ? mailErr.message : mailErr);
+    });
+  }
+
+  // E-mail de réactivation lors d'une réactivation manuelle (transition bloqué → actif
+  // uniquement) — fire-and-forget : ne doit jamais faire échouer la réponse.
+  if (parsed.data.is_active === true && user.is_active === 0) {
+    sendAccountReactivatedEmail({
+      userName: user.name,
+      userEmail: user.email,
+      siteName: getSetting('site_name') ?? 'AfroDocs',
+    }).catch((mailErr) => {
+      console.error('[mail] Échec de l\'envoi de l\'e-mail de réactivation :', mailErr instanceof Error ? mailErr.message : mailErr);
     });
   }
 
