@@ -1,8 +1,9 @@
-import type { DocumentType } from '../types.js';
+import type { DocumentType, FormatVariant } from '../types.js';
 import { generateText, getProvider, AiError } from './ai.js';
 import { getAgent } from './generator.js';
 import { getRegion } from '../data/countries.js';
 import { parseSections, sectionLines, BLOCK_KINDS } from './sections.js';
+import { variantLabel } from './conformity.js';
 
 /**
  * Harness de modification de documents — VERROUILLÉ.
@@ -160,15 +161,37 @@ export interface ReworkContext {
   region: string | null;
   language: string;
   instruction: string;
+  /** Variant de format institutionnel (référence contextuelle, jamais une règle). */
+  format?: FormatVariant | null;
+}
+
+/**
+ * Bloc « FORMAT ATTENDU » : référence contextuelle issue de la table doc_format_variants
+ * (DONNÉE admin). Injecté dans le prompt UTILISATEUR uniquement — le prompt système
+ * verrouillé (REWORK_SYSTEM_PROMPT) reste intact. Les règles de conformité restent
+ * dans services/conformity.ts (code).
+ */
+function formatReferenceBlock(ctx: ReworkContext): string | null {
+  const v = ctx.format;
+  if (!v) return null;
+  const spec = v.spec;
+  const lines = [`FORMAT ATTENDU (référence pour ${variantLabel(v)}) :`];
+  if (spec.recipient) lines.push(`- Destinataire attendu : ${spec.recipient}`);
+  if (spec.closing) lines.push(`- Formule de politesse attendue : ${spec.closing}`);
+  if (spec.required_mentions.length > 0) lines.push(`- Mentions obligatoires : ${spec.required_mentions.join(' ; ')}`);
+  if (spec.attachments.length > 0) lines.push(`- Pièces à joindre : ${spec.attachments.join(' ; ')}`);
+  return lines.length > 1 ? lines.join('\n') : null;
 }
 
 function buildReworkUserPrompt(ctx: ReworkContext): string {
   const regionName = ctx.region ? getRegion(ctx.region)?.name ?? ctx.region : null;
+  const formatBlock = formatReferenceBlock(ctx);
   return [
     `TYPE DE DOCUMENT : ${ctx.type.name}`,
     `PAYS : ${ctx.country ?? '[non précisé]'}`,
     regionName ? `RÉGION : ${regionName}` : null,
     `LANGUE DU DOCUMENT : ${ctx.language === 'fr' ? 'Français' : 'Anglais'}`,
+    formatBlock ? `${formatBlock}` : null,
     '',
     'DOCUMENT ACTUEL (à modifier) :',
     '"""',

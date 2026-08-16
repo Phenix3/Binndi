@@ -33,6 +33,7 @@ export default function AdminSettings() {
     rework_refusal_grace_refusals: '2',
     rework_refusal_grace_days: '7',
     rework_refusal_grace_alert_days: '2',
+    conformity_autofix: true,
     mail_enabled: false,
     smtp_host: '',
     smtp_port: '587',
@@ -63,6 +64,7 @@ export default function AdminSettings() {
           rework_refusal_grace_refusals: String(settings.rework_refusal_grace_refusals ?? 2),
           rework_refusal_grace_days: String(settings.rework_refusal_grace_days ?? 7),
           rework_refusal_grace_alert_days: String(settings.rework_refusal_grace_alert_days ?? 2),
+          conformity_autofix: settings.conformity_autofix ?? true,
           mail_enabled: settings.mail_enabled ?? false,
           smtp_host: settings.smtp_host ?? '',
           smtp_port: String(settings.smtp_port ?? 587),
@@ -111,6 +113,7 @@ export default function AdminSettings() {
         rework_refusal_grace_refusals: Number(form.rework_refusal_grace_refusals) || 0,
         rework_refusal_grace_days: Number(form.rework_refusal_grace_days) || 0,
         rework_refusal_grace_alert_days: Number(form.rework_refusal_grace_alert_days) || 0,
+        conformity_autofix: form.conformity_autofix,
         mail_enabled: form.mail_enabled,
         smtp_host: form.smtp_host,
         smtp_port: Number(form.smtp_port) || 587,
@@ -264,6 +267,20 @@ export default function AdminSettings() {
               <p className="mt-1.5 text-xs text-ink/45">{t('admin.settings.graceAlertDaysHint')}</p>
             </div>
           </div>
+        </section>
+
+        <section className="card p-6">
+          <h2 className="font-display text-lg font-semibold text-forest-900">{t('admin.settings.conformitySection')}</h2>
+          <label className="mt-4 flex items-center gap-2.5 text-sm font-medium text-ink">
+            <input
+              type="checkbox"
+              checked={form.conformity_autofix}
+              onChange={(e) => setForm((f) => ({ ...f, conformity_autofix: e.target.checked }))}
+              className="h-4 w-4 rounded border-ink/20 accent-forest-700"
+            />
+            {t('admin.settings.conformityAutofix')}
+          </label>
+          <p className="mt-1.5 text-xs text-ink/45">{t('admin.settings.conformityAutofixHint')}</p>
         </section>
 
         <section className="card p-6">

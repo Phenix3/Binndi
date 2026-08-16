@@ -17,6 +17,7 @@ import Profile from './pages/Profile';
 import AdminOverview from './pages/admin/AdminOverview';
 import AdminUsers from './pages/admin/AdminUsers';
 import AdminDocTypes from './pages/admin/AdminDocTypes';
+import AdminFormatVariants from './pages/admin/AdminFormatVariants';
 import AdminAgents from './pages/admin/AdminAgents';
 import AdminProviders from './pages/admin/AdminProviders';
 import AdminPackages from './pages/admin/AdminPackages';
@@ -116,6 +117,7 @@ export default function App() {
         <Route index element={<AdminOverview />} />
         <Route path="users" element={<AdminUsers />} />
         <Route path="document-types" element={<AdminDocTypes />} />
+        <Route path="format-variants" element={<AdminFormatVariants />} />
         <Route path="agents" element={<AdminAgents />} />
         <Route path="providers" element={<AdminProviders />} />
         <Route path="packages" element={<AdminPackages />} />

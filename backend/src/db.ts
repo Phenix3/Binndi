@@ -167,6 +167,29 @@ CREATE TABLE IF NOT EXISTS notifications (
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_notifications_user_ref ON notifications(user_id, ref_key);
 CREATE INDEX IF NOT EXISTS idx_notifications_user_created ON notifications(user_id, created_at);
+
+-- Variants de format institutionnel par (type de document × pays × type d'institution).
+-- DONNÉE (édition admin) : le spec décrit les écarts de dimensions attendus par l'administration
+-- (destinataire, formule de politesse, mentions obligatoires, pièces jointes). Les RÈGLES de
+-- validation restent dans services/conformity.ts (code verrouillé, jamais configurable).
+CREATE TABLE IF NOT EXISTS doc_format_variants (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  document_type_id INTEGER NOT NULL,
+  country TEXT,
+  region TEXT,
+  institution_kind TEXT NOT NULL DEFAULT 'generic',
+  spec TEXT NOT NULL DEFAULT '{}',
+  verified INTEGER NOT NULL DEFAULT 0,
+  source_url TEXT,
+  notes TEXT NOT NULL DEFAULT '',
+  is_active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY (document_type_id) REFERENCES document_types(id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_format_variants_type ON doc_format_variants(document_type_id);
+CREATE INDEX IF NOT EXISTS idx_format_variants_country ON doc_format_variants(country);
 `);
 
 function columnExists(table: string, column: string): boolean {
@@ -208,4 +231,13 @@ if (!columnExists('users', 'rework_warned_at')) {
 // courante (remis à zéro à l'avertissement, à l'expiration du délai et à la réactivation).
 if (!columnExists('users', 'rework_grace_count')) {
   db.exec(`ALTER TABLE users ADD COLUMN rework_grace_count INTEGER NOT NULL DEFAULT 0`);
+}
+
+// Conformité documentaire : score et variant de format appliqués à la dernière génération/modification.
+if (!columnExists('documents', 'conformity_score')) {
+  db.exec(`ALTER TABLE documents ADD COLUMN conformity_score REAL`);
+}
+
+if (!columnExists('documents', 'format_variant_id')) {
+  db.exec(`ALTER TABLE documents ADD COLUMN format_variant_id INTEGER`);
 }

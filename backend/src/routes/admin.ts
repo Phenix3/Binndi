@@ -9,7 +9,8 @@ import { REGIONS } from '../data/countries.js';
 import { normalizeTemplateConfig } from '../services/templateConfig.js';
 import { graceExpiresAt, sanctionStatus } from '../services/sanctions.js';
 import { listNotifications, unreadNotificationsCount, markNotificationRead, markAllNotificationsRead } from '../services/notifications.js';
-import type { FieldConfig, Agent, Currency } from '../types.js';
+import { INSTITUTION_KINDS, normalizeFormatVariant } from '../services/conformity.js';
+import type { FieldConfig, Agent, Currency, InstitutionKind } from '../types.js';
 
 const router = Router();
 router.use(requireAuth, requireAdmin);
@@ -404,6 +405,7 @@ router.patch('/settings', (req: Request, res: Response) => {
       rework_refusal_grace_refusals: z.number().int().min(0).max(100000).optional(),
       rework_refusal_grace_days: z.number().int().min(0).max(3650).optional(),
       rework_refusal_grace_alert_days: z.number().int().min(0).max(3650).optional(),
+      conformity_autofix: z.boolean().optional(),
       mail_enabled: z.boolean().optional(),
       smtp_host: z.string().max(255).optional(),
       smtp_port: z.number().int().min(1).max(65535).optional(),
@@ -432,6 +434,7 @@ router.patch('/settings', (req: Request, res: Response) => {
   if (s.rework_refusal_grace_refusals !== undefined) setSetting('rework_refusal_grace_refusals', String(s.rework_refusal_grace_refusals));
   if (s.rework_refusal_grace_days !== undefined) setSetting('rework_refusal_grace_days', String(s.rework_refusal_grace_days));
   if (s.rework_refusal_grace_alert_days !== undefined) setSetting('rework_refusal_grace_alert_days', String(s.rework_refusal_grace_alert_days));
+  if (s.conformity_autofix !== undefined) setSetting('conformity_autofix', s.conformity_autofix ? '1' : '0');
   if (s.mail_enabled !== undefined) setSetting('mail_enabled', s.mail_enabled ? '1' : '0');
   if (s.smtp_host !== undefined) setSetting('smtp_host', s.smtp_host);
   if (s.smtp_port !== undefined) setSetting('smtp_port', String(s.smtp_port));
@@ -444,6 +447,139 @@ router.patch('/settings', (req: Request, res: Response) => {
   if (s.default_reviewer_agent_id !== undefined) setSetting('default_reviewer_agent_id', String(s.default_reviewer_agent_id ?? ''));
   if (s.pricing_tiers !== undefined) setSetting('pricing_tiers', JSON.stringify(s.pricing_tiers));
   res.json({ settings: getSettings() });
+});
+
+// ---------- Variants de format institutionnel (conformité documentaire) ----------
+function parseFormatVariantRow(row: Record<string, unknown>) {
+  let spec: unknown = {};
+  try {
+    spec = JSON.parse(String(row.spec));
+  } catch {
+    /* spec corrompue → défauts */
+  }
+  return {
+    ...row,
+    spec: normalizeFormatVariant(spec),
+    verified: Boolean(row.verified),
+    is_active: Boolean(row.is_active),
+  };
+}
+
+const formatVariantSchema = z.object({
+  document_type_id: z.number().int().positive(),
+  country: z.string().max(60).nullable().optional(),
+  region: z.string().max(40).nullable().optional(),
+  institution_kind: z.enum(INSTITUTION_KINDS as [InstitutionKind, ...InstitutionKind[]]).default('generic'),
+  spec: z
+    .object({
+      recipient: z.string().max(500).optional(),
+      closing: z.string().max(1000).optional(),
+      closing_register: z.string().max(100).optional(),
+      required_mentions: z.array(z.string().max(300)).max(20).optional(),
+      attachments: z.array(z.string().max(300)).max(20).optional(),
+      subject_prefix: z.string().max(50).optional(),
+      content_overrides: z.record(z.unknown()).optional(),
+    })
+    .default({}),
+  verified: z.boolean().optional().default(false),
+  source_url: z.string().url().nullable().optional(),
+  notes: z.string().max(2000).optional().default(''),
+  is_active: z.boolean().optional().default(true),
+});
+
+router.get('/format-variants', (req: Request, res: Response) => {
+  const docTypeId = req.query.document_type_id ? Number(req.query.document_type_id) : null;
+  const country = req.query.country ? String(req.query.country) : null;
+  const verified = req.query.verified !== undefined ? (String(req.query.verified) === '1' ? 1 : 0) : null;
+  let sql = `SELECT v.*, dt.name as type_name FROM doc_format_variants v LEFT JOIN document_types dt ON dt.id = v.document_type_id WHERE 1=1`;
+  const params: (number | string)[] = [];
+  if (docTypeId) {
+    sql += ' AND v.document_type_id = ?';
+    params.push(docTypeId);
+  }
+  if (country) {
+    sql += ' AND (v.country = ? OR v.country IS NULL)';
+    params.push(country);
+  }
+  if (verified !== null) {
+    sql += ' AND v.verified = ?';
+    params.push(verified);
+  }
+  sql += ' ORDER BY v.id DESC';
+  const rows = db.prepare(sql).all(...params) as Record<string, unknown>[];
+  res.json({ format_variants: rows.map(parseFormatVariantRow) });
+});
+
+router.post('/format-variants', (req: Request, res: Response) => {
+  const parsed = formatVariantSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Données invalides' });
+  const v = parsed.data;
+  if (!db.prepare('SELECT id FROM document_types WHERE id = ?').get(v.document_type_id)) {
+    return res.status(404).json({ error: 'Type de document introuvable' });
+  }
+  const info = db
+    .prepare(
+      `INSERT INTO doc_format_variants (document_type_id, country, region, institution_kind, spec, verified, source_url, notes, is_active)
+       VALUES (?,?,?,?,?,?,?,?,?)`
+    )
+    .run(
+      v.document_type_id,
+      v.country ?? null,
+      v.region ?? null,
+      v.institution_kind,
+      JSON.stringify(normalizeFormatVariant(v.spec)),
+      v.verified ? 1 : 0,
+      v.source_url ?? null,
+      v.notes,
+      v.is_active ? 1 : 0
+    );
+  const row = db.prepare('SELECT * FROM doc_format_variants WHERE id = ?').get(Number(info.lastInsertRowid)) as Record<string, unknown>;
+  res.status(201).json({ format_variant: parseFormatVariantRow(row) });
+});
+
+router.patch('/format-variants/:id', (req: Request, res: Response) => {
+  const id = Number(req.params.id);
+  const current = db.prepare('SELECT * FROM doc_format_variants WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+  if (!current) return res.status(404).json({ error: 'Variant introuvable' });
+  const parsed = formatVariantSchema.partial().safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Données invalides' });
+  const v = parsed.data;
+  if (v.document_type_id !== undefined && !db.prepare('SELECT id FROM document_types WHERE id = ?').get(v.document_type_id)) {
+    return res.status(404).json({ error: 'Type de document introuvable' });
+  }
+  const rawSpec = v.spec !== undefined ? JSON.stringify(normalizeFormatVariant(v.spec)) : String(current.spec ?? '{}');
+  db.prepare(
+    `UPDATE doc_format_variants
+     SET document_type_id=?, country=?, region=?, institution_kind=?, spec=?, verified=?, source_url=?, notes=?, is_active=?, updated_at=datetime('now')
+     WHERE id=?`
+  ).run(
+    v.document_type_id ?? current.document_type_id,
+    v.country !== undefined ? v.country : current.country,
+    v.region !== undefined ? v.region : current.region,
+    v.institution_kind ?? current.institution_kind,
+    rawSpec,
+    v.verified !== undefined ? (v.verified ? 1 : 0) : current.verified,
+    v.source_url !== undefined ? v.source_url : current.source_url,
+    v.notes ?? current.notes,
+    v.is_active !== undefined ? (v.is_active ? 1 : 0) : current.is_active,
+    id
+  );
+  const row = db.prepare('SELECT * FROM doc_format_variants WHERE id = ?').get(id) as Record<string, unknown>;
+  res.json({ format_variant: parseFormatVariantRow(row) });
+});
+
+router.delete('/format-variants/:id', (req: Request, res: Response) => {
+  const id = Number(req.params.id);
+  const current = db.prepare('SELECT * FROM doc_format_variants WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+  if (!current) return res.status(404).json({ error: 'Variant introuvable' });
+  // Soft delete si le variant est référencé par des documents (trace conservée).
+  const referenced = (db.prepare('SELECT COUNT(*) as c FROM documents WHERE format_variant_id = ?').get(id) as { c: number }).c;
+  if (referenced > 0) {
+    db.prepare('UPDATE doc_format_variants SET is_active = 0, updated_at = datetime(\'now\') WHERE id = ?').run(id);
+  } else {
+    db.prepare('DELETE FROM doc_format_variants WHERE id = ?').run(id);
+  }
+  res.json({ ok: true });
 });
 
 // ---------- Refus du harness (audit) ----------
@@ -556,6 +692,26 @@ router.get('/overview', (_req: Request, res: Response) => {
   const purchases = (db.prepare("SELECT COALESCE(SUM(amount),0) as c FROM transactions WHERE type = 'purchase'").get() as { c: number }).c;
   const docTypes = (db.prepare('SELECT COUNT(*) as c FROM document_types WHERE is_active = 1').get() as { c: number }).c;
   const providers = (db.prepare('SELECT COUNT(*) as c FROM providers WHERE is_active = 1').get() as { c: number }).c;
+  // Conformité documentaire : couverture des variants et taux de passage.
+  const variantsActive = (db.prepare('SELECT COUNT(*) as c FROM doc_format_variants WHERE is_active = 1').get() as { c: number }).c;
+  const coveredCountries = (
+    db.prepare('SELECT DISTINCT country FROM doc_format_variants WHERE is_active = 1 AND country IS NOT NULL').all() as { country: string }[]
+  ).length;
+  const conformityByType = db
+    .prepare(
+      `SELECT dt.name as type_name, COUNT(d.id) as scored,
+              SUM(CASE WHEN d.conformity_score >= 80 THEN 1 ELSE 0 END) as passed
+       FROM documents d JOIN document_types dt ON dt.id = d.document_type_id
+       WHERE d.status = 'generated' AND d.conformity_score IS NOT NULL
+       GROUP BY d.document_type_id ORDER BY scored DESC LIMIT 10`
+    )
+    .all() as { type_name: string; scored: number; passed: number | null }[];
+  const passRate = db
+    .prepare(
+      `SELECT COUNT(*) as scored, SUM(CASE WHEN conformity_score >= 80 THEN 1 ELSE 0 END) as passed
+       FROM documents WHERE status = 'generated' AND conformity_score IS NOT NULL`
+    )
+    .get() as { scored: number; passed: number | null };
   const recentDocs = db
     .prepare(
       `SELECT d.id, d.title, d.status, d.created_at, u.name as user_name, dt.name as type_name
@@ -568,6 +724,13 @@ router.get('/overview', (_req: Request, res: Response) => {
     stats: { users, docs, generated, creditsTotal, creditsSpent, purchases, docTypes, providers },
     recent_documents: recentDocs,
     recent_transactions: recentTx,
+    format_coverage: { variants: variantsActive, countries_covered: coveredCountries },
+    conformity_pass_rate: {
+      scored: passRate.scored,
+      passed: Number(passRate.passed ?? 0),
+      rate: passRate.scored > 0 ? Math.round((Number(passRate.passed ?? 0) / passRate.scored) * 100) : 0,
+    },
+    conformity_by_type: conformityByType.map((r) => ({ ...r, passed: Number(r.passed ?? 0) })),
   });
 });
 

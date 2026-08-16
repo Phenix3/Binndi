@@ -27,6 +27,14 @@ const DICT: Record<string, string> = {
   'category:Éducation': 'Education',
   'category:Administratif': 'Administrative',
 
+  // Types d'institution (variants de format — conformité documentaire)
+  'conf:generic': 'Generic',
+  'conf:mairie': 'Town hall',
+  'conf:prefecture': 'Prefecture',
+  'conf:universite': 'University',
+  'conf:employeur': 'Employer',
+  'conf:banque': 'Bank',
+
   // Field labels
   'field:Nom complet': 'Full name',
   'field:Adresse e-mail': 'Email address',

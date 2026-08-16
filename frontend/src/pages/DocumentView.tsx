@@ -17,6 +17,9 @@ import {
   Printer,
   Wand2,
   X,
+  BadgeCheck,
+  ShieldAlert,
+  ChevronDown,
 } from 'lucide-react';
 import { api, downloadFile } from '../lib/api';
 import { useToast } from '../components/ui/Toast';
@@ -24,7 +27,7 @@ import { Button } from '../components/ui/Button';
 import { Field } from '../components/ui/Field';
 import { Markdown } from '../components/Markdown';
 import { trDb } from '../lib/trDb';
-import type { Document, DocumentType } from '../lib/types';
+import type { ConformityCheck, ConformitySummary, Document, DocumentType } from '../lib/types';
 
 export default function DocumentView() {
   const { t } = useTranslation();
@@ -46,11 +49,22 @@ export default function DocumentView() {
   const [reworkText, setReworkText] = useState('');
   const [reworking, setReworking] = useState(false);
   const [reworkError, setReworkError] = useState('');
+  const [conformity, setConformity] = useState<ConformitySummary | null>(null);
+  const [conformityChecks, setConformityChecks] = useState<ConformityCheck[] | null>(null);
+  const [autofixApplied, setAutofixApplied] = useState(false);
+  const [conformityOpen, setConformityOpen] = useState(false);
 
   const load = useCallback(async () => {
-    const data = await api.get<{ document: Document; document_type: DocumentType | null }>(`/api/documents/${id}`);
+    const data = await api.get<{
+      document: Document;
+      document_type: DocumentType | null;
+      conformity: ConformitySummary | null;
+      conformity_checks: ConformityCheck[] | null;
+    }>(`/api/documents/${id}`);
     setDoc(data.document);
     setDocType(data.document_type);
+    setConformity(data.conformity ?? null);
+    setConformityChecks(data.conformity_checks ?? null);
     if (data.document.data) {
       setValues(Object.fromEntries(Object.entries(data.document.data).map(([k, v]) => [k, String(v ?? '')])));
     }
@@ -69,9 +83,16 @@ export default function DocumentView() {
     setTrace([]);
     setDoc((d) => (d ? { ...d, status: 'generating', error: null } : d));
     try {
-      const data = await api.post<{ document: Document; trace: { agent: string; model: string }[] }>(`/api/documents/${doc.id}/generate`);
+      const data = await api.post<{
+        document: Document;
+        trace: { agent: string; model: string }[];
+        conformity: ConformitySummary | null;
+        conformity_autofix_applied?: boolean;
+      }>(`/api/documents/${doc.id}/generate`);
       setDoc(data.document);
       setTrace(data.trace ?? []);
+      setConformity(data.conformity ?? null);
+      setAutofixApplied(data.conformity_autofix_applied ?? false);
       push('success', t('docview.generated'));
       setTab('content');
     } catch (err) {
@@ -124,9 +145,16 @@ export default function DocumentView() {
     setReworkError('');
     setDoc((d) => (d ? { ...d, status: 'generating', error: null } : d));
     try {
-      const data = await api.post<{ document: Document; trace: { agent: string; model: string }[] }>(`/api/documents/${doc.id}/rework`, { instruction });
+      const data = await api.post<{
+        document: Document;
+        trace: { agent: string; model: string }[];
+        conformity: ConformitySummary | null;
+        conformity_autofix_applied?: boolean;
+      }>(`/api/documents/${doc.id}/rework`, { instruction });
       setDoc(data.document);
       setTrace(data.trace ?? []);
+      setConformity(data.conformity ?? null);
+      setAutofixApplied(data.conformity_autofix_applied ?? false);
       setReworkOpen(false);
       setReworkText('');
       push('success', t('docview.modifySuccess'));
@@ -194,7 +222,36 @@ export default function DocumentView() {
                 <PencilLine size={15} />
               </button>
               <span className={`badge ${statusChip.cls}`}>{statusChip.icon}{statusChip.label}</span>
+              {conformity && isGenerated && (
+                <ConformityBadge
+                  conformity={conformity}
+                  open={conformityOpen}
+                  onToggle={() => setConformityOpen((o) => !o)}
+                />
+              )}
             </div>
+            {conformity && conformity.status !== 'conform' && conformityOpen && conformityChecks && (
+              <div className="mt-3 max-w-xl">
+                <ul className="space-y-1.5">
+                  {conformityChecks.filter((c) => !c.passed).map((c) => (
+                    <li key={c.id} className="flex items-start gap-2 text-xs font-medium">
+                      <AlertTriangle size={13} className={`mt-0.5 shrink-0 ${c.severity === 'error' ? 'text-red-500' : 'text-gold-600'}`} />
+                      <span className={c.severity === 'error' ? 'text-red-600' : 'text-ink/60'}>{c.label}</span>
+                    </li>
+                  ))}
+                </ul>
+                {autofixApplied && (
+                  <p className="mt-2 rounded-lg bg-forest-100 px-3 py-1.5 text-xs font-medium text-forest-800">
+                    {t('docview.conformity.autofixBanner')}
+                  </p>
+                )}
+              </div>
+            )}
+            {conformity && conformity.status === 'conform' && autofixApplied && conformityOpen && (
+              <p className="mt-3 max-w-xl rounded-lg bg-forest-100 px-3 py-1.5 text-xs font-medium text-forest-800">
+                {t('docview.conformity.autofixBanner')}
+              </p>
+            )}
             <p className="mt-1 text-sm text-ink/50">
               {docType?.name ? trDb(docType.name) : ''}
               {doc.country && <span className="mx-1.5 text-ink/30">·</span>}
@@ -452,5 +509,46 @@ export default function DocumentView() {
         </aside>
       </div>
     </div>
+  );
+}
+
+function ConformityBadge({ conformity, open, onToggle }: { conformity: ConformitySummary; open: boolean; onToggle: () => void }) {
+  const { t } = useTranslation();
+  if (conformity.status === 'conform') {
+    return (
+      <span
+        className="badge cursor-pointer bg-forest-100 text-forest-700 transition hover:bg-forest-200"
+        onClick={onToggle}
+        title={conformity.variant_name ? t('docview.conformity.verifiedSource', { variant: conformity.variant_name }) : undefined}
+      >
+        <BadgeCheck size={14} />
+        {t('docview.conformity.conform')}
+        {conformity.variant_name && <span className="opacity-70">· {conformity.variant_name}</span>}
+      </span>
+    );
+  }
+  if (conformity.status === 'warning') {
+    return (
+      <span
+        className="badge cursor-pointer bg-gold-400/15 text-gold-600 transition hover:bg-gold-400/30"
+        onClick={onToggle}
+        title={t('docview.conformity.warningHint')}
+      >
+        <AlertTriangle size={14} />
+        {t('docview.conformity.toCheck')}
+        <ChevronDown size={13} className={`transition ${open ? 'rotate-180' : ''}`} />
+      </span>
+    );
+  }
+  return (
+    <span
+      className="badge cursor-pointer bg-red-100 text-red-700 transition hover:bg-red-200"
+      onClick={onToggle}
+      title={t('docview.conformity.nonconformHint')}
+    >
+      <ShieldAlert size={14} />
+      {t('docview.conformity.nonconform')}
+      <ChevronDown size={13} className={`transition ${open ? 'rotate-180' : ''}`} />
+    </span>
   );
 }

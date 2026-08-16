@@ -9,6 +9,7 @@ import { mergeProfileFromDocument } from '../services/profile.js';
 import { runAgentPipeline, extractTitle, type GenerationContext } from '../services/generator.js';
 import { runRework, ReworkRefusedError, REWORK_MIN_INSTRUCTION, REWORK_MAX_INSTRUCTION } from '../services/rework.js';
 import { applyReworkSanction } from '../services/sanctions.js';
+import { applyDocumentConformity, resolveFormatVariant, storedConformityDetail } from '../services/conformity.js';
 import { toMarkdown, toHtml, toDocxBuffer, toPdfBuffer } from '../services/export.js';
 import { normalizeTemplateConfig } from '../services/templateConfig.js';
 
@@ -82,7 +83,14 @@ router.get('/:id', requireAuth, (req: Request, res: Response) => {
   const doc = loadDoc(Number(req.params.id), userId);
   if (!doc) return res.status(404).json({ error: 'Document introuvable' });
   const docType = getDocType(doc.document_type_id);
-  res.json({ document: doc, document_type: docType });
+  // Conformité stockée à la dernière génération/modification (null si absente) + checklist recalculée.
+  const detail = storedConformityDetail({ ...doc, data: doc.data }, docType?.template ?? 'letter');
+  res.json({
+    document: doc,
+    document_type: docType,
+    conformity: detail?.summary ?? null,
+    conformity_checks: detail?.checks ?? null,
+  });
 });
 
 router.patch('/:id', requireAuth, (req: Request, res: Response) => {
@@ -161,16 +169,26 @@ router.post('/:id/generate', requireAuth, async (req: Request, res: Response) =>
   };
 
   try {
-    const { content, trace } = await runAgentPipeline(context);
-    const title = extractTitle(content, docType.name, doc.data as Record<string, unknown>);
+    const { content: pipelineContent, trace } = await runAgentPipeline(context);
+    // Conformité documentaire : fail-open, ne casse jamais la génération.
+    const { content: finalContent, outcome } = await applyDocumentConformity({
+      docId,
+      type: docType,
+      content: pipelineContent,
+      data: doc.data as Record<string, unknown>,
+      country: doc.country,
+      region: doc.region,
+      autofix: settings.conformity_autofix,
+    });
+    const title = extractTitle(finalContent, docType.name, doc.data as Record<string, unknown>);
     db.prepare('UPDATE documents SET status = \'generated\', content = ?, title = ?, credits_charged = ?, updated_at = datetime(\'now\') WHERE id = ?').run(
-      content,
+      finalContent,
       title,
       cost,
       docId
     );
     const updated = loadDoc(docId, userId);
-    res.json({ document: updated, trace, credits_charged: cost });
+    res.json({ document: updated, trace, credits_charged: cost, conformity: outcome.summary, conformity_autofix_applied: outcome.autofixApplied });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     db.prepare('UPDATE documents SET status = \'error\', error = ?, updated_at = datetime(\'now\') WHERE id = ?').run(message, docId);
@@ -214,6 +232,7 @@ router.post('/:id/rework', requireAuth, async (req: Request, res: Response) => {
   debitUser(userId, cost, `Modification « ${docType.name} » (document #${docId})`);
 
   try {
+    const formatVariant = resolveFormatVariant(docType.id, doc.country, doc.region, 'generic');
     const { content, trace } = await runRework({
       type: docType,
       content: doc.content,
@@ -221,16 +240,27 @@ router.post('/:id/rework', requireAuth, async (req: Request, res: Response) => {
       region: doc.region,
       language: doc.language,
       instruction: body.data.instruction,
+      format: formatVariant,
     });
-    const title = extractTitle(content, docType.name, doc.data as Record<string, unknown>);
-    db.prepare('UPDATE documents SET status = \'generated\', content = ?, title = ?, credits_charged = ?, updated_at = datetime(\'now\') WHERE id = ?').run(
+    // Conformité après modification : fail-open, ne casse jamais le flux.
+    const { content: finalContent, outcome } = await applyDocumentConformity({
+      docId,
+      type: docType,
       content,
+      data: doc.data as Record<string, unknown>,
+      country: doc.country,
+      region: doc.region,
+      autofix: settings.conformity_autofix,
+    });
+    const title = extractTitle(finalContent, docType.name, doc.data as Record<string, unknown>);
+    db.prepare('UPDATE documents SET status = \'generated\', content = ?, title = ?, credits_charged = ?, updated_at = datetime(\'now\') WHERE id = ?').run(
+      finalContent,
       title,
       cost,
       docId
     );
     const updated = loadDoc(docId, userId);
-    res.json({ document: updated, trace, credits_charged: cost });
+    res.json({ document: updated, trace, credits_charged: cost, conformity: outcome.summary, conformity_autofix_applied: outcome.autofixApplied });
   } catch (err) {
     if (err instanceof ReworkRefusedError) {
       // Demande hors périmètre : on journalise le refus pour l'audit du harness,

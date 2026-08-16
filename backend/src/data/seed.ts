@@ -5,6 +5,7 @@ import { COUNTRIES, REGIONS } from './countries.js';
 import { CURRENCIES } from './currencies.js';
 import { seedAgents } from './seedAgents.js';
 import { seedDocumentTypes } from './seedDocumentTypes.js';
+import { seedFormatVariants } from './seedFormatVariants.js';
 
 export function seed() {
   const adminCount = (db.prepare('SELECT COUNT(*) as c FROM users').get() as { c: number }).c;
@@ -88,6 +89,9 @@ export function seed() {
   if (dtCount === 0) {
     db.prepare(`UPDATE document_types SET is_active = 1`).run();
   }
+
+  // Variants de format institutionnel de démonstration (conformité documentaire).
+  seedFormatVariants();
 }
 
 export function resetAll() {

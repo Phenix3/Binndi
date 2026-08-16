@@ -134,6 +134,20 @@ Envoi SMTP via **nodemailer**, configuré par les réglages admin (`mail_enabled
 
 Ne jamais rendre ce prompt ou ces contrôles configurables (UI admin, DB, client).
 
+### Conformité documentaire (`services/conformity.ts`)
+
+Couche d'acceptation : validation du document généré/modifié contre un **variant de format institutionnel** par (type de document × pays × type d'institution). Même philosophie que le harness — **le spec de format est de la DONNÉE (table `doc_format_variants`, éditée en admin) ; les RÈGLES de validation sont du CODE (jamais configurables)** :
+
+- `normalizeFormatVariant` (pur) normalise le spec (dimensions : `recipient`, `closing`, `required_mentions`, `attachments`, `content_overrides`) ; `resolveFormatVariant` applique la priorité (type,pays,institution) > (type,pays) > (type,région) > (type,global), tie-break par id le plus récent.
+- `validateConformity` (pur) retourne `{ score, status: conform|warning|nonconform, checks, suggestions }` : « conforme » exige score ≥ 80 **et** zéro déficience `error` ; un variant non vérifié plafonne à `warning`. `checkFactualGrounding` (R3) signale en warning les montants/références/dates aberrantes non ancrées dans les données saisies.
+- **Boucle d'auto-correction** : `runConformityFix` (prompt `CONFORMITY_FIX_PROMPT` verrouillé, t=0.2, max 1 itération) applique `buildConformityInstruction` (ciblée, jamais « réécris tout ») avec garde anti-régression (structure cassée ou score non amélioré → contenu d'origine conservé).
+- **Fail-open obligatoire** : `applyDocumentConformity` (appelée par `routes/documents.ts` après génération ET après rework) ne remonte jamais d'exception — toute erreur est loggée `[conformity]` et le flux continue sans badge. Invariant crédits intact (débit unique, remboursement en cas d'échec réel). Réglage `conformity_autofix` (défaut 1, Paramètres → Conformité documentaire) active la passe d'auto-correction.
+- Le harness `rework.ts` injecte le format comme **référence contextuelle** dans le prompt utilisateur (`buildReworkUserPrompt`) — jamais dans le prompt système verrouillé.
+- Endpoints admin : CRUD `/api/admin/format-variants`, `GET /api/admin/overview` expose `format_coverage` / `conformity_pass_rate` / `conformity_by_type`. UI : page « Formats institutionnels », badge + checklist dans `DocumentView`, cartes dans la vue d'ensemble.
+- Vérifications : `npx tsx scripts/verifyConformity.ts` (fonctions pures + résolution, sans IA) — première suite de tests du projet avec fixtures.
+
+Ne jamais rendre les règles de validation configurables (UI admin, DB, client).
+
 ### Export (`services/export.ts`)
 
 Formats : `markdown`, `html` (convertisseur maison), `docx` (lib `docx`), `pdf` (lib `pdfkit`, avec en-tête/pied de page). Le routeur `GET /api/documents/:id/export?format=...` fixe `Content-Disposition: attachment`.

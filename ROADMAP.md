@@ -1,0 +1,117 @@
+# ROADMAP — AfroDocs
+
+Généré lors de la revue CEO (`/plan-ceo-review`, août 2026). Ce document est la base de planification de la suite : il capture l'état actuel, le paysage, le challenge de prémisse, le dream state et les trois approches stratégiques proposées. La direction n'est **pas encore tranchée** — les approches A, B et C sont présentées avec leur recommandation, en attente de décision.
+
+---
+
+## 1. État actuel (audit)
+
+**Produit** : générateur de documents administratifs piloté par IA pour l'Afrique (45 pays, 5 régions). Backend Express + TypeScript + SQLite (better-sqlite3), frontend React + Vite + Tailwind, i18n fr/en.
+
+**Ce qui est solide :**
+- Chaîne d'agents configurable (rédacteur → adaptateur régional → correcteur), fournisseurs OpenAI-compatible + Anthropic.
+- Types de documents dynamiques (champs, prompts, agents, coût en crédits) administrables sans code.
+- Harness de modification **verrouillé** (`services/rework.ts`) : prompt système constant, enveloppe JSON stricte, refus hors périmètre (400 + remboursement), journal d'audit (`rework_refusals`).
+- Chaîne de sanctions complète et tracée : comptabilisation des refus par utilisateur, seuil de blocage automatique configurable, délai de grâce avec expiration, statut intermédiaire « Averti », blocage/réactivation manuels avec motif personnalisable, e-mails à chaque étape (avertissement, blocage, réactivation), notifications admin in-app + e-mail.
+- Service mailer SMTP (nodemailer) avec repli console, exports Markdown/HTML/DOCX/PDF, mise en page configurable (`template_config`) et gabarits print-ready.
+
+**Ce qui manque / faiblesses :**
+- **La monétisation est simulée** : `POST /api/credits/purchase` est une simulation — aucun paiement réel (ni mobile money, ni Stripe).
+- **Aucune suite de tests** (seulement typechecks + `verifyReworkHarness.ts`) — risque majeur pour un produit avec flux d'argent et sanctions.
+- E-mails en console (`[mail:dev]`) tant que le SMTP n'est pas configuré ; seuil de blocage automatique désactivé par défaut.
+- ~10 types de documents préchargés, pas de distribution ni d'acquisition.
+- README : « Projet de démonstration — usage interne ».
+
+**Constats stratégiques :**
+- Le travail récent est presque entièrement de la **gouvernance** (harness, audit, sanctions, notifications) — zéro travail orienté revenus ou acquisition.
+- Cette gouvernance est **exactement ce qu'un acheteur B2B exige** (école, agence de recrutement, ministère) : contrôle, conformité, traçabilité.
+- Les garde-fous d'un produit d'entreprise sont construits sans encore décider qui va payer.
+
+---
+
+## 2. Paysage concurrentiel (3 couches)
+
+- **Couche 1 (éprouvé)** : générateurs de lettres par gabarits statiques (ex. LettrePro Afrique). Coût marginal nul, mais zéro intelligence : pas d'adaptation au pays, pas de révision, pas de modification itérative.
+- **Couche 2 (tendance)** : le marché legal-tech / IA documentaire explose (CAGR 9–28 %, ~73 Md$ d'ici 2035), y compris en Afrique francophone. Les gagnants vont au-delà du texte : validation, conformité, workflows.
+- **Couche 3 (premier principe)** : le vrai travail à faire n'est pas « écrire une lettre » — c'est **obtenir un document que l'administration acceptera**. L'utilisateur revient parce que son attestation a été acceptée du premier coup, pas parce que la lettre est jolie. Besoin cyclique lié aux événements de vie (emploi, bourse, logement, attestations, réclamations). Paiement en Afrique = **mobile money**, pas carte.
+
+---
+
+## 3. Challenge de prémisse
+
+La métrique actuelle (générations faites) est un **proxy trompeur**. Si le taux d'acceptation des documents est bas, chaque génération détruit de la confiance.
+
+> **KPI cible : documents acceptés / documents générés.**
+
+Tout le reste (crédits, packs, agents) est de l'infrastructure au service de cette seule promesse. La question à trancher avant tout investissement : **qui paie, et pour quelle promesse ?**
+
+---
+
+## 4. Dream state (12 mois)
+
+```
+  AUJOURD'HUI                     PROCHAINE ÉTAPE                CIBLE 12 MOIS
+  Démo avec paiement simulé  -->  Un canal de revenus réel  -->  « Canva des documents
+  Lettres isolées, 10 types        + un moat (acceptation)       administratifs d'Afrique »
+  Paiement par carte (inexistant)  + un canal d'acquisition       Documents acceptés +
+  Aucune distribution              (mobile money, WhatsApp)      dossiers complets + API B2B
+```
+
+---
+
+## 5. Trois approches stratégiques
+
+### APPROCHE A — « Boucler la boucle de revenus » (consumer)
+
+Boucler le cycle monétaire : paiements réels **mobile money** (Orange Money, MTN MoMo, Wave) + Stripe en secours, **partage WhatsApp** des documents (PDF/PNG), **PWA installable**. Remplace la simulation d'achat.
+
+- **Effort** : L (humain ~3–4 sem. / CC ~1–2 j.) · **Risque** : moyen (intégrations paiement, conformité) · **Completeness** : 6/10
+- ✅ Réutilise crédits/transactions, exports PDF/DOCX, pages Pricing/Pack
+- ❌ Ne crée aucun moat : les lettres IA deviennent un produit de commodité
+- ❌ Dépend de contrats avec des agrégateurs mobile money
+- **Réutilise** : `services/credits.ts`, `routes/credits.ts`, `pages/Pricing.tsx`, exports
+
+### APPROCHE B — « L'intelligence documentaire » (le moat)
+
+La couche d'acceptation : base de **formats institutionnels par pays** (gabarits validés localement), **validation de conformité** avant livraison, **cycle de vie du document** (versions, renouvellement d'attestation, dossier complet CV + lettres + justificatifs).
+
+- **Effort** : XL (humain ~2 mois / CC ~1 sem.) · **Risque** : moyen (qualité des données institutionnelles) · **Completeness** : 10/10
+- ✅ Seule vraie différenciation durable (la rédaction IA est un commodity)
+- ✅ Capitalise sur le harness verrouillé et `template_config`
+- ❌ Lent à livrer, demande une source de vérité administrative
+- **Réutilise** : harness `rework.ts`, `templateConfig.ts`, `services/sections.ts`
+
+### APPROCHE C — « Plateforme B2B / white-label » (monétiser ce qui est construit)
+
+**API de génération** + **portail multi-tenant** pour écoles, agences de recrutement, plateformes RH. La gouvernance (harness verrouillé, audit des refus, sanctions, notifications) devient l'argument de vente : conformité et contrôle pour les institutions.
+
+- **Effort** : M-L (humain ~3–4 sem. / CC ~1 sem.) · **Risque** : faible-moyen (vente B2B lente) · **Completeness** : 8/10
+- ✅ Monétise directement l'infrastructure de gouvernance déjà livrée
+- ✅ Revenu récurrent par contrat, pas par micro-paiement
+- ❌ Nécessite une offre API / multi-tenant qui n'existe pas encore
+- ❌ Cycle de vente plus long
+- **Réutilise** : toute la couche admin/audit/gouvernance + `services/generator.ts` comme moteur
+
+---
+
+## 6. Recommandation
+
+**C** — le chemin le plus court vers un revenu réel, et il monétise précisément ce qui vient d'être construit (la gouvernance est un argument de vente B2B, pas une feature consommateur).
+
+- **A** (mobile money) reste le prérequis de toute monétisation et peut être ajouté comme couche.
+- **B** est le moat à construire en phase 2, quelle que soit la voie choisie.
+
+---
+
+## 7. Décisions en attente
+
+- [ ] **Choisir l'approche** (A / B / C) — la revue complète (architecture, erreurs, sécurité, tests, déploiement) se fera sur la direction choisie.
+- [ ] Trancher le **KPI cible** (taux d'acceptation des documents) et les métriques associées.
+- [ ] Prioriser la **dette technique** (absence de suite de tests) avant ou pendant la mise en œuvre.
+
+## 8. Avancement (approche B — conformité documentaire)
+
+- **Spec** : `docs/superpower/specs/SPEC-approche-b-conformite-documentaire.md` (B1+B2).
+- **Plan** : `docs/superpower/plans/PLAN-approche-b-conformite-documentaire.md` (milestones M0→M6, 16 tests, décisions D1-D8).
+- **Statut B1+B2 : IMPLÉMENTÉ** sur `feature/conformite-documentaire` (à commit/merger) — table `doc_format_variants`, service `services/conformity.ts` (validateur pur + auto-correction verrouillée + fail-open), intégration génération/rework, CRUD admin + overview, badge/checklist `DocumentView`, page admin « Formats institutionnels », seed de démonstration, suite de tests `verifyConformity.ts` (40/40).
+- **Phase 2 (à planifier)** : B3 (cycle de vie / dossiers, R5) et B4 (boucle d'acceptation réelle `deliveries`, sondage post-livraison) — `documents.conformity_score` / `format_variant_id` sont la couture.

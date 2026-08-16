@@ -35,6 +35,7 @@ export interface Settings {
   rework_refusal_grace_refusals: number;
   rework_refusal_grace_days: number;
   rework_refusal_grace_alert_days: number;
+  conformity_autofix: boolean;
   mail_enabled: boolean;
   smtp_host: string;
   smtp_port: number;
@@ -133,6 +134,54 @@ export interface Document {
   error: string | null;
   created_at: string;
   updated_at: string;
+  conformity_score: number | null;
+  format_variant_id: number | null;
+}
+
+export type InstitutionKind = 'generic' | 'mairie' | 'prefecture' | 'universite' | 'employeur' | 'banque';
+
+export interface FormatVariantSpec {
+  recipient?: string;
+  closing?: string;
+  closing_register?: string;
+  required_mentions: string[];
+  attachments: string[];
+  subject_prefix?: string;
+  content_overrides?: Record<string, unknown>;
+}
+
+export interface FormatVariant {
+  id: number;
+  document_type_id: number;
+  type_name?: string;
+  country: string | null;
+  region: string | null;
+  institution_kind: InstitutionKind;
+  spec: FormatVariantSpec;
+  verified: boolean;
+  source_url: string | null;
+  notes: string;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export type ConformitySeverity = 'error' | 'warning';
+
+export interface ConformityCheck {
+  id: string;
+  label: string;
+  passed: boolean;
+  severity: ConformitySeverity;
+}
+
+export type ConformityStatus = 'conform' | 'warning' | 'nonconform';
+
+export interface ConformitySummary {
+  score: number;
+  status: ConformityStatus;
+  variant_name: string | null;
+  verified: boolean;
 }
 
 export interface DocumentListItem {

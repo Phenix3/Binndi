@@ -10,6 +10,7 @@ import {
   Package,
   Coins,
   Settings,
+  ShieldCheck,
 } from 'lucide-react';
 
 export default function AdminLayout() {
@@ -18,6 +19,7 @@ export default function AdminLayout() {
     { to: '/admin', label: t('admin.nav.overview'), icon: LayoutDashboard, end: true },
     { to: '/admin/users', label: t('admin.nav.users'), icon: Users },
     { to: '/admin/document-types', label: t('admin.nav.docTypes'), icon: FileType2 },
+    { to: '/admin/format-variants', label: t('admin.nav.formatVariants'), icon: ShieldCheck },
     { to: '/admin/agents', label: t('admin.nav.agents'), icon: Bot },
     { to: '/admin/rework-refusals', label: t('admin.nav.reworkRefusals'), icon: ShieldAlert },
     { to: '/admin/providers', label: t('admin.nav.providers'), icon: Cable },
