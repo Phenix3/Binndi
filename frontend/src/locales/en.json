@@ -310,6 +310,18 @@
     "createError": "Unable to create the document",
     "costCredits": "{{count}} credits"
   },
+  "acceptance": {
+    "reasons": {
+      "structure": "Document structure",
+      "mentions": "Missing required mentions",
+      "destinataire": "Incorrect recipient",
+      "registre": "Unsuitable tone / register",
+      "pieces": "Missing attachments",
+      "autre": "Other reason"
+    },
+    "accepted": "Accepted",
+    "rejected": "Rejected"
+  },
   "docview": {
     "backToDocs": "My documents",
     "createdOn": "Created on {{date}}",
@@ -396,6 +408,22 @@
       "nonconformHint": "Blocking points must be fixed before official use.",
       "verifiedSource": "Verified format · {{variant}}",
       "autofixBanner": "Conformity corrections were applied automatically."
+    },
+    "acceptance": {
+      "title": "Was your document accepted?",
+      "subtitle": "Help us measure the real acceptance rate of documents submitted to administrations.",
+      "acceptedBtn": "Yes, accepted",
+      "rejectedBtn": "No, rejected",
+      "acceptedLabel": "Document accepted",
+      "rejectedLabel": "Document rejected",
+      "reasonLabel": "Reason for rejection",
+      "reasonPlaceholder": "Choose a reason…",
+      "reasonRequired": "Please specify the reason for the rejection.",
+      "detailsLabel": "Details (optional)",
+      "detailsPlaceholder": "e.g. the town hall requires an additional ID document.",
+      "send": "Submit verdict",
+      "sent": "Thank you! Your feedback has been recorded.",
+      "correct": "Correct"
     }
   },
   "admin": {
@@ -406,6 +434,7 @@
       "formatVariants": "Institutional formats",
       "agents": "AI agents",
       "reworkRefusals": "Harness refusals",
+      "deliveries": "Document acceptance",
       "providers": "AI providers",
       "packages": "Credit packs",
       "currencies": "Currencies",
@@ -460,6 +489,27 @@
         "reason": "Refusal reason",
         "doc": "Document"
       }
+    },
+    "acceptance": {
+      "title": "Acceptance loop",
+      "subtitle": "Post-delivery verdicts — accepted documents / generated documents.",
+      "totalDeliveries": "Deliveries",
+      "answered": "Verdicts",
+      "accepted": "Accepted",
+      "rejected": "Rejected",
+      "rate": "Acceptance rate",
+      "rateHint": "Accepted / answered verdicts",
+      "byTypeTitle": "Rate by document type",
+      "byCountryTitle": "Rate by country",
+      "byVariantTitle": "Rate by format variant",
+      "reasonsTitle": "Rejection reasons",
+      "reasonsSubtitle": "Where conformity actually fails — informs format variant authoring.",
+      "emptyReasons": "No rejections recorded yet.",
+      "recentTitle": "Recent rejections",
+      "empty": "No verdicts yet.",
+      "noReason": "No reason",
+      "answeredCount": "{{count}} verdicts",
+      "progressHint": "{{accepted}} accepted · {{rejected}} rejected · {{total}} deliveries"
     },
     "notifications": {
       "bell": "Notifications",

@@ -310,6 +310,18 @@
     "createError": "Impossible de créer le document",
     "costCredits": "{{count}} crédits"
   },
+  "acceptance": {
+    "reasons": {
+      "structure": "Structure du document",
+      "mentions": "Mentions obligatoires manquantes",
+      "destinataire": "Destinataire incorrect",
+      "registre": "Formule / registre inadapté",
+      "pieces": "Pièces jointes manquantes",
+      "autre": "Autre motif"
+    },
+    "accepted": "Accepté",
+    "rejected": "Refusé"
+  },
   "docview": {
     "backToDocs": "Mes documents",
     "createdOn": "Créé le {{date}}",
@@ -396,6 +408,22 @@
       "nonconformHint": "Des points bloquants doivent être corrigés avant utilisation.",
       "verifiedSource": "Format vérifié · {{variant}}",
       "autofixBanner": "Des corrections de conformité ont été appliquées automatiquement."
+    },
+    "acceptance": {
+      "title": "Votre document a-t-il été accepté ?",
+      "subtitle": "Aidez-nous à mesurer le taux d'acceptation réel des documents remis aux administrations.",
+      "acceptedBtn": "Oui, accepté",
+      "rejectedBtn": "Non, refusé",
+      "acceptedLabel": "Document accepté",
+      "rejectedLabel": "Document refusé",
+      "reasonLabel": "Motif du refus",
+      "reasonPlaceholder": "Choisissez un motif…",
+      "reasonRequired": "Précisez le motif du refus.",
+      "detailsLabel": "Précisions (facultatif)",
+      "detailsPlaceholder": "Ex. : la mairie exige une pièce d'identité supplémentaire.",
+      "send": "Envoyer le verdict",
+      "sent": "Merci ! Votre retour est enregistré.",
+      "correct": "Corriger"
     }
   },
   "admin": {
@@ -406,6 +434,7 @@
       "formatVariants": "Formats institutionnels",
       "agents": "Agents IA",
       "reworkRefusals": "Refus du harness",
+      "deliveries": "Acceptation des documents",
       "providers": "Fournisseurs IA",
       "packages": "Packs de crédits",
       "currencies": "Devises",
@@ -460,6 +489,27 @@
         "reason": "Raison du refus",
         "doc": "Document"
       }
+    },
+    "acceptance": {
+      "title": "Boucle d'acceptation",
+      "subtitle": "Verdicts post-livraison — documents acceptés / documents générés.",
+      "totalDeliveries": "Remises",
+      "answered": "Verdicts",
+      "accepted": "Acceptés",
+      "rejected": "Refusés",
+      "rate": "Taux d'acceptation",
+      "rateHint": "Acceptés / verdicts renseignés",
+      "byTypeTitle": "Taux par type de document",
+      "byCountryTitle": "Taux par pays",
+      "byVariantTitle": "Taux par variant de format",
+      "reasonsTitle": "Motifs de refus",
+      "reasonsSubtitle": "Où la conformité échoue réellement — oriente l'écriture des variants de format.",
+      "emptyReasons": "Aucun refus enregistré pour l'instant.",
+      "recentTitle": "Rejets récents",
+      "empty": "Aucun verdict pour l'instant.",
+      "noReason": "Sans motif",
+      "answeredCount": "{{count}} verdicts",
+      "progressHint": "{{accepted}} acceptés · {{rejected}} refusés · {{total}} remises"
     },
     "notifications": {
       "bell": "Notifications",

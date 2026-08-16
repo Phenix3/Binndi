@@ -253,3 +253,50 @@ export interface AuthenticatedRequest {
   userId: number;
   role: Role;
 }
+
+// ---------- Boucle d'acceptation (B4) ----------
+
+/** Motifs de rejet fermés (code verrouillé) — voir services/acceptance.ts. */
+export const REJECTION_REASONS = ['structure', 'mentions', 'destinataire', 'registre', 'pieces', 'autre'] as const;
+
+export type RejectionReason = (typeof REJECTION_REASONS)[number];
+
+export interface Delivery {
+  id: number;
+  document_id: number;
+  user_id: number;
+  format_variant_id: number | null;
+  accepted: boolean | null;
+  rejection_reason: RejectionReason | null;
+  details: string | null;
+  feedback_at: string | null;
+  created_at: string;
+}
+
+export interface DeliveryFeedbackInput {
+  accepted: boolean;
+  rejection_reason?: RejectionReason;
+  details?: string;
+}
+
+export interface AcceptanceGroup {
+  key: string;
+  label: string;
+  total: number;
+  answered: number;
+  accepted: number;
+  rejected: number;
+  acceptance_rate: number;
+}
+
+export interface AcceptanceStats {
+  total: number;
+  answered: number;
+  accepted: number;
+  rejected: number;
+  acceptance_rate: number;
+  by_type: AcceptanceGroup[];
+  by_country: AcceptanceGroup[];
+  by_variant: AcceptanceGroup[];
+  rejection_reasons: { reason: RejectionReason | 'none'; count: number }[];
+}

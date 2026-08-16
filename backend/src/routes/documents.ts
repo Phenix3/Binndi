@@ -11,6 +11,8 @@ import { runRework, ReworkRefusedError, REWORK_MIN_INSTRUCTION, REWORK_MAX_INSTR
 import { applyReworkSanction } from '../services/sanctions.js';
 import { applyDocumentConformity, resolveFormatVariant, storedConformityDetail } from '../services/conformity.js';
 import { recordVersion, listVersions, restoreVersion, deliverDocument, archiveDocument, daysUntilExpiry } from '../services/lifecycle.js';
+import { createDelivery, latestDelivery, recordFeedback, FeedbackError } from '../services/acceptance.js';
+import { REJECTION_REASONS } from '../types.js';
 import { toMarkdown, toHtml, toDocxBuffer, toPdfBuffer } from '../services/export.js';
 import { normalizeTemplateConfig } from '../services/templateConfig.js';
 
@@ -87,12 +89,15 @@ router.get('/:id', requireAuth, (req: Request, res: Response) => {
   const docType = getDocType(doc.document_type_id);
   // Conformité stockée à la dernière génération/modification (null si absente) + checklist recalculée.
   const detail = storedConformityDetail({ ...doc, data: doc.data }, docType?.template ?? 'letter');
+  // Boucle d'acceptation (B4) : dernière remise du document (null si aucune).
+  const delivery = latestDelivery(doc.id);
   res.json({
     document: doc,
     document_type: docType,
     conformity: detail?.summary ?? null,
     conformity_checks: detail?.checks ?? null,
     days_until_expiry: daysUntilExpiry(doc),
+    delivery,
   });
 });
 
@@ -153,9 +158,36 @@ router.post('/:id/deliver', requireAuth, (req: Request, res: Response) => {
   if (!body.success) return res.status(400).json({ error: body.error.issues[0]?.message ?? 'Données invalides' });
   try {
     const updated = deliverDocument(doc.id, body.data.validity_days);
+    // Boucle d'acceptation (B4) : chaque délivrance = une remise tracée (fail-open).
+    createDelivery(doc.id);
     res.json({ document: updated });
   } catch (err) {
     res.status(409).json({ error: err instanceof Error ? err.message : 'Délivrance impossible' });
+  }
+});
+
+// Boucle d'acceptation (B4) : verdict post-livraison (accepté / refusé + motif fermé).
+router.post('/:id/feedback', requireAuth, (req: Request, res: Response) => {
+  const { userId } = req as Request & { userId: number };
+  const doc = loadDoc(Number(req.params.id), userId);
+  if (!doc) return res.status(404).json({ error: 'Document introuvable' });
+  const body = z
+    .object({
+      accepted: z.boolean(),
+      rejection_reason: z.enum(REJECTION_REASONS).optional(),
+      details: z.string().max(500).optional(),
+    })
+    .safeParse(req.body);
+  if (!body.success) return res.status(400).json({ error: body.error.issues[0]?.message ?? 'Verdict invalide' });
+  try {
+    const delivery = recordFeedback(doc.id, userId, body.data);
+    res.json({ delivery });
+  } catch (err) {
+    if (err instanceof FeedbackError) {
+      return res.status(err.status).json({ error: err.message });
+    }
+    const message = err instanceof Error ? err.message : String(err);
+    res.status(500).json({ error: message });
   }
 });
 
@@ -238,6 +270,8 @@ router.post('/:id/generate', requireAuth, async (req: Request, res: Response) =>
        updated_at = datetime('now') WHERE id = ?`
     ).run(nextStatus, finalContent, title, cost, nextStatus, docId);
     recordVersion(docId, nextStatus === 'renewed' ? 'renewed' : 'generated', finalContent, outcome.summary?.score ?? null, null);
+    // Boucle d'acceptation (B4) : un renouvellement est une nouvelle remise (fail-open).
+    if (nextStatus === 'renewed') createDelivery(docId);
     const updated = loadDoc(docId, userId);
     res.json({ document: updated, trace, credits_charged: cost, conformity: outcome.summary, conformity_autofix_applied: outcome.autofixApplied });
   } catch (err) {

@@ -161,6 +161,19 @@ Les documents sont des objets vivants : statuts étendus (`draft → generating 
 
 Ne jamais ouvrir de transition interdite (surtout depuis `archived`), et ne jamais laisser le versionnage contourner l'invariant crédits (le renouvellement débite comme une génération, la restauration est gratuite).
 
+### Boucle d'acceptation (`services/acceptance.ts`)
+
+Mesure réelle du KPI « documents acceptés / documents générés » : chaque **remise effective** d'un document (délivrance **ou** renouvellement — chaque période de validité est une remise) crée une ligne dans la table `deliveries`, et l'utilisateur renseigne un **verdict post-livraison** (accepté / refusé + motif fermé) :
+
+- **Règles verrouillées dans le code** : motifs de rejet fermés `structure|mentions|destinataire|registre|pieces|autre` (`REJECTION_REASONS`, jamais configurables) ; `acceptance_rate` = **acceptés / verdicts renseignés** (jamais / total remises) ; un feedback ne crée **jamais** de remise ; le verdict est **réversible** tant que le document n'est pas archivé (nouveau verdict = remplacement sur la même remise, `feedback_at` mis à jour).
+- `createDelivery(docId)` est appelé par `POST /api/documents/:id/deliver` (après `deliverDocument`) et par la génération d'un renouvellement (statut `renewed`) — **fail-open** : une erreur est loggée `[acceptance] delivery-failed` et ne bloque jamais le cycle de vie.
+- `POST /api/documents/:id/feedback` `{ accepted, rejection_reason?, details? }` (Zod, `requireAuth`) : 404 si le document n'appartient pas à l'utilisateur, 409 si le statut n'est pas `delivered`/`renewed` ou s'il n'existe aucune remise, 400 si `accepted=false` sans motif. Aucun coût en crédits, aucune sanction, aucun changement de statut.
+- `GET /api/documents/:id` renvoie `delivery` (dernière remise : `{ id, accepted, rejection_reason, details, feedback_at, created_at }`, `null` si aucune) — pilote la carte de sondage dans `DocumentView`.
+- **Admin** : `GET /api/admin/deliveries` (stats globales + `by_type`/`by_country`/`by_variant` + ventilation des motifs + rejets récents) ; `GET /api/admin/overview` expose `acceptance: { answered, accepted, rate }`. UI : page « Acceptation des documents » (`AdminDeliveries`), carte sondage dans `DocumentView` (repliable, correction de verdict).
+- Vérifications : `npx tsx scripts/verifyAcceptance.ts` (42 cas, sans IA).
+
+Le sondage est une couche orthogonale au cycle de vie : aucune transition de statut, aucun débit, aucun e-mail. Ne jamais rendre les motifs de rejet ou le dénominateur du taux configurables.
+
 ### Export (`services/export.ts`)
 
 Formats : `markdown`, `html` (convertisseur maison), `docx` (lib `docx`), `pdf` (lib `pdfkit`, avec en-tête/pied de page). Le routeur `GET /api/documents/:id/export?format=...` fixe `Content-Disposition: attachment`.

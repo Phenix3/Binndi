@@ -190,6 +190,28 @@ CREATE TABLE IF NOT EXISTS doc_format_variants (
 
 CREATE INDEX IF NOT EXISTS idx_format_variants_type ON doc_format_variants(document_type_id);
 CREATE INDEX IF NOT EXISTS idx_format_variants_country ON doc_format_variants(country);
+
+-- Boucle d'acceptation (B4) : une ligne par remise effective du document (délivrance OU
+-- renouvellement, chaque période de validité = une remise). Le verdict post-livraison
+-- (accepted + motif fermé) alimente le KPI « documents acceptés / documents générés ».
+CREATE TABLE IF NOT EXISTS deliveries (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  document_id INTEGER NOT NULL,
+  user_id INTEGER NOT NULL,
+  format_variant_id INTEGER,
+  accepted INTEGER,
+  rejection_reason TEXT,
+  details TEXT,
+  feedback_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE,
+  FOREIGN KEY (user_id) REFERENCES users(id),
+  FOREIGN KEY (format_variant_id) REFERENCES doc_format_variants(id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_deliveries_document ON deliveries(document_id);
+CREATE INDEX IF NOT EXISTS idx_deliveries_user ON deliveries(user_id);
+CREATE INDEX IF NOT EXISTS idx_deliveries_variant ON deliveries(format_variant_id);
 `);
 
 function columnExists(table: string, column: string): boolean {

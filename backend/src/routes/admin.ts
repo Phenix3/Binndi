@@ -2,6 +2,7 @@ import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { db } from '../db.js';
 import { requireAuth, requireAdmin } from '../middleware/auth.js';
+import { acceptanceStats, recentRejections } from '../services/acceptance.js';
 import { setSetting, getSettings, getSetting, listCurrencies } from '../services/settings.js';
 import { isMailConfigured, sendMail } from '../services/mailer.js';
 import { listAvailableModels } from '../services/ai.js';
@@ -720,6 +721,16 @@ router.get('/overview', (_req: Request, res: Response) => {
     )
     .all();
   const recentTx = db.prepare('SELECT t.*, u.name as user_name FROM transactions t JOIN users u ON u.id = t.user_id ORDER BY t.id DESC LIMIT 10').all();
+  // Boucle d'acceptation (B4) : taux global = acceptés / verdicts renseignés.
+  const acc = db
+    .prepare(
+      `SELECT SUM(CASE WHEN accepted IS NOT NULL THEN 1 ELSE 0 END) as answered,
+              SUM(CASE WHEN accepted = 1 THEN 1 ELSE 0 END) as accepted
+       FROM deliveries`
+    )
+    .get() as { answered: number | null; accepted: number | null };
+  const accAnswered = Number(acc.answered ?? 0);
+  const accAccepted = Number(acc.accepted ?? 0);
   res.json({
     stats: { users, docs, generated, creditsTotal, creditsSpent, purchases, docTypes, providers },
     recent_documents: recentDocs,
@@ -731,7 +742,18 @@ router.get('/overview', (_req: Request, res: Response) => {
       rate: passRate.scored > 0 ? Math.round((Number(passRate.passed ?? 0) / passRate.scored) * 100) : 0,
     },
     conformity_by_type: conformityByType.map((r) => ({ ...r, passed: Number(r.passed ?? 0) })),
+    acceptance: {
+      answered: accAnswered,
+      accepted: accAccepted,
+      rate: accAnswered > 0 ? Math.round((accAccepted / accAnswered) * 100) : 0,
+    },
   });
+});
+
+// ---------- Boucle d'acceptation (B4) : stats des livraisons + rejets ----------
+router.get('/deliveries', (_req: Request, res: Response) => {
+  const stats = acceptanceStats();
+  res.json({ stats, recent: recentRejections(15) });
 });
 
 export default router;

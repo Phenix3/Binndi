@@ -25,6 +25,7 @@ import {
   History,
   RotateCcw,
   CalendarClock,
+  ClipboardCheck,
 } from 'lucide-react';
 import { api, downloadFile } from '../lib/api';
 import { useToast } from '../components/ui/Toast';
@@ -32,7 +33,8 @@ import { Button } from '../components/ui/Button';
 import { Field } from '../components/ui/Field';
 import { Markdown } from '../components/Markdown';
 import { trDb } from '../lib/trDb';
-import type { ConformityCheck, ConformitySummary, Document, DocumentType, DocumentVersion } from '../lib/types';
+import type { ConformityCheck, ConformitySummary, Delivery, Document, DocumentType, DocumentVersion, RejectionReason } from '../lib/types';
+import { REJECTION_REASONS, rejectionReasonKey } from '../lib/rejectionReasons';
 
 export default function DocumentView() {
   const { t } = useTranslation();
@@ -64,6 +66,15 @@ export default function DocumentView() {
   const [archiving, setArchiving] = useState(false);
   const [restoring, setRestoring] = useState<number | null>(null);
   const [daysUntilExpiry, setDaysUntilExpiry] = useState<number | null>(null);
+  // Boucle d'acceptation (B4) : verdict post-livraison.
+  const [delivery, setDelivery] = useState<Delivery | null>(null);
+  const [surveyDismissed, setSurveyDismissed] = useState(false);
+  const [editingFeedback, setEditingFeedback] = useState(false);
+  const [sendingFeedback, setSendingFeedback] = useState(false);
+  const [feedbackError, setFeedbackError] = useState('');
+  const [feedbackChoice, setFeedbackChoice] = useState<boolean | null>(null);
+  const [feedbackReason, setFeedbackReason] = useState<RejectionReason | ''>('');
+  const [feedbackDetails, setFeedbackDetails] = useState('');
 
   const load = useCallback(async () => {
     const data = await api.get<{
@@ -72,12 +83,14 @@ export default function DocumentView() {
       conformity: ConformitySummary | null;
       conformity_checks: ConformityCheck[] | null;
       days_until_expiry: number | null;
+      delivery: Delivery | null;
     }>(`/api/documents/${id}`);
     setDoc(data.document);
     setDocType(data.document_type);
     setConformity(data.conformity ?? null);
     setConformityChecks(data.conformity_checks ?? null);
     setDaysUntilExpiry(data.days_until_expiry ?? null);
+    setDelivery(data.delivery ?? null);
     if (data.document.data) {
       setValues(Object.fromEntries(Object.entries(data.document.data).map(([k, v]) => [k, String(v ?? '')])));
     }
@@ -204,6 +217,33 @@ export default function DocumentView() {
     }
   };
 
+  const submitFeedback = async () => {
+    if (!doc || feedbackChoice === null) return;
+    if (!feedbackChoice && !feedbackReason) {
+      setFeedbackError(t('docview.acceptance.reasonRequired'));
+      return;
+    }
+    setSendingFeedback(true);
+    setFeedbackError('');
+    try {
+      const data = await api.post<{ delivery: Delivery }>(`/api/documents/${doc.id}/feedback`, {
+        accepted: feedbackChoice,
+        rejection_reason: feedbackChoice ? undefined : feedbackReason || undefined,
+        details: feedbackDetails.trim() || undefined,
+      });
+      setDelivery(data.delivery);
+      setEditingFeedback(false);
+      setFeedbackChoice(null);
+      setFeedbackReason('');
+      setFeedbackDetails('');
+      push('success', t('docview.acceptance.sent'));
+    } catch (err) {
+      setFeedbackError((err as Error).message);
+    } finally {
+      setSendingFeedback(false);
+    }
+  };
+
   const rework = async () => {
     if (!doc) return;
     const instruction = reworkText.trim();
@@ -244,6 +284,7 @@ export default function DocumentView() {
 
   const isGenerated = doc.status === 'generated' && doc.content;
   const isGenerating = doc.status === 'generating' || generating || reworking;
+  const canSurvey = (doc.status === 'delivered' || doc.status === 'renewed') && delivery !== null;
   const docLabel = doc.name || doc.title;
 
   const statusChip = {
@@ -449,6 +490,126 @@ export default function DocumentView() {
           )}
         </div>
       </div>
+
+      {canSurvey && !surveyDismissed && (
+        <div className="card print:hidden mt-5 p-5 animate-fade-up">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-sky-100 text-sky-700">
+                <ClipboardCheck size={18} />
+              </span>
+              <div>
+                <h2 className="font-display text-base font-semibold text-forest-900">{t('docview.acceptance.title')}</h2>
+                <p className="mt-0.5 text-sm text-ink/55">{t('docview.acceptance.subtitle')}</p>
+              </div>
+            </div>
+            <button
+              onClick={() => setSurveyDismissed(true)}
+              className="rounded-lg p-1.5 text-ink/35 transition hover:bg-sand-200 hover:text-ink"
+              title={t('common.cancel')}
+            >
+              <X size={16} />
+            </button>
+          </div>
+
+          {delivery.accepted !== null && !editingFeedback ? (
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              {delivery.accepted ? (
+                <span className="badge bg-forest-100 text-forest-700">
+                  <CheckCircle2 size={14} /> {t('docview.acceptance.acceptedLabel')}
+                </span>
+              ) : (
+                <span className="badge bg-red-100 text-red-700">
+                  <AlertTriangle size={14} /> {t('docview.acceptance.rejectedLabel')}
+                  {delivery.rejection_reason && (
+                    <span className="opacity-70">· {t(rejectionReasonKey(delivery.rejection_reason))}</span>
+                  )}
+                </span>
+              )}
+              {delivery.details && <p className="text-xs text-ink/50">« {delivery.details} »</p>}
+              <Button variant="ghost" size="sm" onClick={() => {
+                setEditingFeedback(true);
+                setFeedbackChoice(delivery.accepted);
+                setFeedbackReason(delivery.rejection_reason ?? '');
+                setFeedbackDetails(delivery.details ?? '');
+              }}>
+                {t('docview.acceptance.correct')}
+              </Button>
+            </div>
+          ) : (
+            <div className="mt-4">
+              <div className="flex flex-wrap gap-2.5">
+                <Button
+                  variant={feedbackChoice === true ? 'primary' : 'soft'}
+                  size="sm"
+                  onClick={() => { setFeedbackChoice(true); setFeedbackReason(''); }}
+                >
+                  <CheckCircle2 size={15} /> {t('docview.acceptance.acceptedBtn')}
+                </Button>
+                <Button
+                  variant={feedbackChoice === false ? 'danger' : 'soft'}
+                  size="sm"
+                  onClick={() => setFeedbackChoice(false)}
+                >
+                  <AlertTriangle size={15} /> {t('docview.acceptance.rejectedBtn')}
+                </Button>
+              </div>
+
+              {feedbackChoice === false && (
+                <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="label" htmlFor="rej-reason">{t('docview.acceptance.reasonLabel')}</label>
+                    <select
+                      id="rej-reason"
+                      className="input"
+                      value={feedbackReason}
+                      onChange={(e) => setFeedbackReason(e.target.value as RejectionReason | '')}
+                    >
+                      <option value="">{t('docview.acceptance.reasonPlaceholder')}</option>
+                      {REJECTION_REASONS.map((r) => (
+                        <option key={r} value={r}>{t(rejectionReasonKey(r))}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="label" htmlFor="rej-details">{t('docview.acceptance.detailsLabel')}</label>
+                    <input
+                      id="rej-details"
+                      className="input"
+                      maxLength={500}
+                      placeholder={t('docview.acceptance.detailsPlaceholder')}
+                      value={feedbackDetails}
+                      onChange={(e) => setFeedbackDetails(e.target.value)}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {feedbackError && (
+                <p className="mt-2 flex items-start gap-1.5 text-xs font-medium text-red-600">
+                  <AlertTriangle size={13} className="mt-0.5 shrink-0" /> {feedbackError}
+                </p>
+              )}
+              <div className="mt-4 flex gap-2">
+                <Button
+                  variant="accent"
+                  size="sm"
+                  loading={sendingFeedback}
+                  disabled={feedbackChoice === null || (feedbackChoice === false && !feedbackReason)}
+                  onClick={submitFeedback}
+                >
+                  <ClipboardCheck size={15} /> {t('docview.acceptance.send')}
+                </Button>
+                {editingFeedback && (
+                  <Button variant="ghost" size="sm" onClick={() => { setEditingFeedback(false); setFeedbackError(''); }}>
+                    {t('common.cancel')}
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {isGenerated && reworkOpen && !reworking && (
         <div className="card print:hidden mt-5 p-6 animate-fade-up">

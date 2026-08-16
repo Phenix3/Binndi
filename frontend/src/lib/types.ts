@@ -268,3 +268,56 @@ export interface Transaction {
   description: string;
   created_at: string;
 }
+
+// ---------- Boucle d'acceptation (B4) ----------
+
+export const REJECTION_REASONS = ['structure', 'mentions', 'destinataire', 'registre', 'pieces', 'autre'] as const;
+
+export type RejectionReason = (typeof REJECTION_REASONS)[number];
+
+export interface Delivery {
+  id: number;
+  document_id: number;
+  user_id: number;
+  format_variant_id: number | null;
+  accepted: boolean | null;
+  rejection_reason: RejectionReason | null;
+  details: string | null;
+  feedback_at: string | null;
+  created_at: string;
+}
+
+export interface AcceptanceGroup {
+  key: string;
+  label: string;
+  total: number;
+  answered: number;
+  accepted: number;
+  rejected: number;
+  acceptance_rate: number;
+}
+
+export interface AcceptanceStats {
+  total: number;
+  answered: number;
+  accepted: number;
+  rejected: number;
+  acceptance_rate: number;
+  by_type: AcceptanceGroup[];
+  by_country: AcceptanceGroup[];
+  by_variant: AcceptanceGroup[];
+  rejection_reasons: { reason: RejectionReason | 'none'; count: number }[];
+}
+
+export interface RecentRejection {
+  id: number;
+  user_name: string;
+  user_email: string;
+  document_id: number;
+  doc_title: string;
+  type_name: string;
+  country: string | null;
+  rejection_reason: RejectionReason | null;
+  details: string | null;
+  feedback_at: string;
+}
