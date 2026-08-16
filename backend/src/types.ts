@@ -119,7 +119,7 @@ export interface Document {
   country: string | null;
   region: string | null;
   data: Record<string, unknown>;
-  status: 'draft' | 'generating' | 'generated' | 'error';
+  status: 'draft' | 'generating' | 'generated' | 'delivered' | 'renewed' | 'archived' | 'error';
   content: string | null;
   language: string;
   credits_charged: number;
@@ -128,6 +128,24 @@ export interface Document {
   updated_at: string;
   conformity_score: number | null;
   format_variant_id: number | null;
+  delivered_at: string | null;
+  renewed_at: string | null;
+  archived_at: string | null;
+  expires_at: string | null;
+  version: number;
+}
+
+export type DocumentVersionSource = 'generated' | 'rework' | 'renewed' | 'restore';
+
+export interface DocumentVersion {
+  id: number;
+  document_id: number;
+  version: number;
+  content: string | null;
+  conformity_score: number | null;
+  format_variant_id: number | null;
+  source: DocumentVersionSource;
+  created_at: string;
 }
 
 export interface CreditPackage {

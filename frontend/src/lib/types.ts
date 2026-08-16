@@ -116,7 +116,20 @@ export interface DocumentType {
   is_active: boolean;
 }
 
-export type DocStatus = 'draft' | 'generating' | 'generated' | 'error';
+export type DocStatus = 'draft' | 'generating' | 'generated' | 'delivered' | 'renewed' | 'archived' | 'error';
+
+export type DocumentVersionSource = 'generated' | 'rework' | 'renewed' | 'restore';
+
+export interface DocumentVersion {
+  id: number;
+  document_id: number;
+  version: number;
+  content: string | null;
+  conformity_score: number | null;
+  format_variant_id: number | null;
+  source: DocumentVersionSource;
+  created_at: string;
+}
 
 export interface Document {
   id: number;
@@ -136,6 +149,11 @@ export interface Document {
   updated_at: string;
   conformity_score: number | null;
   format_variant_id: number | null;
+  delivered_at: string | null;
+  renewed_at: string | null;
+  archived_at: string | null;
+  expires_at: string | null;
+  version: number;
 }
 
 export type InstitutionKind = 'generic' | 'mairie' | 'prefecture' | 'universite' | 'employeur' | 'banque';
@@ -195,6 +213,11 @@ export interface DocumentListItem {
   credits_charged: number;
   created_at: string;
   updated_at: string;
+  delivered_at: string | null;
+  renewed_at: string | null;
+  archived_at: string | null;
+  expires_at: string | null;
+  version: number;
   type_name: string;
   type_icon: string;
   type_slug: string;

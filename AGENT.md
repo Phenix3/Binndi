@@ -148,6 +148,19 @@ Couche d'acceptation : validation du document généré/modifié contre un **var
 
 Ne jamais rendre les règles de validation configurables (UI admin, DB, client).
 
+### Cycle de vie du document (`services/lifecycle.ts`)
+
+Les documents sont des objets vivants : statuts étendus (`draft → generating → generated → delivered`, `renewed`, `archived` terminal), **versionnage automatique** à chaque mutation, délivrance avec expiration, renouvellement et restauration :
+
+- **Transitions verrouillées** : `canTransition`/`assertTransition` (table `TRANSITIONS` dans le code, jamais configurable). `archived` est terminal (aucune sortie). La génération sur un document `delivered`/`renewed` produit le statut `renewed` (renouvellement) ; une modification (`rework`) préserve le statut de cycle de vie.
+- **Versionnage** : `recordVersion` crée une version par mutation (source `generated|rework|renewed|restore`) dans `document_versions` (cascade ON DELETE) et incrémente `documents.version` (0 = brouillon sans contenu). `listVersions` (tri descendant), `restoreVersion` remet un contenu antérieur (nouvelle version `restore`, refusée sur document archivé).
+- **Délivrance** : `deliverDocument` (statut `delivered`, `delivered_at`, `expires_at` = validité par défaut **90 jours**, personnalisable via `validity_days` ≤ 3650). Refusée hors statut `generated` (double délivrance interdite).
+- **Expiration** : `daysUntilExpiry` (négatif = expiré), `expiringDocuments(n)` / `expiredDocuments()` pour les rappels. Badges « Expiré » / « Expire dans X j » / « Valide X j » dans `DocumentView` et la liste.
+- Endpoints : `POST /api/documents/:id/deliver`, `POST /api/documents/:id/archive`, `GET /api/documents/:id/versions`, `POST /api/documents/:id/versions/:version/restore` ; `GET /api/documents/:id` renvoie `days_until_expiry`. UI : boutons Délivrer/Renouveler/Archiver/Historique dans `DocumentView`, panneau d'historique avec restauration, statuts + badges d'expiration dans la liste.
+- Vérifications : `npx tsx scripts/verifyLifecycle.ts` (35 cas, sans IA).
+
+Ne jamais ouvrir de transition interdite (surtout depuis `archived`), et ne jamais laisser le versionnage contourner l'invariant crédits (le renouvellement débite comme une génération, la restauration est gratuite).
+
 ### Export (`services/export.ts`)
 
 Formats : `markdown`, `html` (convertisseur maison), `docx` (lib `docx`), `pdf` (lib `pdfkit`, avec en-tête/pied de page). Le routeur `GET /api/documents/:id/export?format=...` fixe `Content-Disposition: attachment`.

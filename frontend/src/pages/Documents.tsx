@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { Plus, FileText, Loader2, Search, CheckCircle2, Clock3, AlertTriangle, Download, Trash2 } from 'lucide-react';
+import { Plus, FileText, Loader2, Search, CheckCircle2, Clock3, AlertTriangle, Download, Trash2, PackageCheck, RefreshCw, Archive, CalendarClock } from 'lucide-react';
 import { api, downloadFile } from '../lib/api';
 import { useToast } from '../components/ui/Toast';
 import { trDb } from '../lib/trDb';
@@ -17,7 +17,19 @@ export default function Documents() {
     generated: { label: t('documents.statusGenerated'), cls: 'bg-forest-100 text-forest-700', icon: <CheckCircle2 size={13} /> },
     draft: { label: t('documents.statusDraft'), cls: 'bg-sand-200 text-ink/60', icon: <Clock3 size={13} /> },
     generating: { label: t('documents.statusGenerating'), cls: 'bg-gold-400/20 text-gold-600', icon: <Loader2 size={13} className="animate-spin" /> },
+    delivered: { label: t('documents.statusDelivered'), cls: 'bg-sky-100 text-sky-700', icon: <PackageCheck size={13} /> },
+    renewed: { label: t('documents.statusRenewed'), cls: 'bg-violet-100 text-violet-700', icon: <RefreshCw size={13} /> },
+    archived: { label: t('documents.statusArchived'), cls: 'bg-ink/10 text-ink/55', icon: <Archive size={13} /> },
     error: { label: t('documents.statusError'), cls: 'bg-red-100 text-red-700', icon: <AlertTriangle size={13} /> },
+  };
+
+  const expiryFor = (d: DocumentListItem): { label: string; cls: string } | null => {
+    if ((d.status !== 'delivered' && d.status !== 'renewed') || !d.expires_at) return null;
+    const ms = new Date(d.expires_at).getTime() - Date.now();
+    const days = Math.ceil(ms / (24 * 60 * 60 * 1000));
+    if (days <= 0) return { label: t('documents.expired'), cls: 'bg-red-100 text-red-700' };
+    if (days <= 30) return { label: t('documents.expiresSoon', { days }), cls: 'bg-gold-400/20 text-gold-600' };
+    return { label: t('documents.validUntil', { days }), cls: 'bg-sand-200 text-ink/55' };
   };
 
   const load = () => api.get<{ documents: DocumentListItem[] }>('/api/documents').then((d) => setDocs(d.documents)).catch(() => setDocs([]));
@@ -89,6 +101,7 @@ export default function Documents() {
               <tbody>
                 {filtered.map((d) => {
                   const meta = statusMeta[d.status] ?? statusMeta.draft;
+                  const expiry = expiryFor(d);
                   return (
                     <tr key={d.id} className="cursor-pointer" onClick={() => (window.location.href = `/documents/${d.id}`)}>
                       <td>
@@ -106,7 +119,15 @@ export default function Documents() {
                       </td>
                       <td className="hidden text-xs text-ink/50 md:table-cell">{new Date(d.created_at + 'Z').toLocaleDateString('fr-FR')}</td>
                       <td>
-                        <span className={`badge ${meta.cls}`}>{meta.icon}{meta.label}</span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className={`badge ${meta.cls}`}>{meta.icon}{meta.label}</span>
+                          {expiry && (
+                            <span className={`badge ${expiry.cls}`}>
+                              <CalendarClock size={12} />
+                              {expiry.label}
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td>
                         <div className="flex justify-end gap-1">

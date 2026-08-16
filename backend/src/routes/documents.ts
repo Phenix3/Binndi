@@ -10,6 +10,7 @@ import { runAgentPipeline, extractTitle, type GenerationContext } from '../servi
 import { runRework, ReworkRefusedError, REWORK_MIN_INSTRUCTION, REWORK_MAX_INSTRUCTION } from '../services/rework.js';
 import { applyReworkSanction } from '../services/sanctions.js';
 import { applyDocumentConformity, resolveFormatVariant, storedConformityDetail } from '../services/conformity.js';
+import { recordVersion, listVersions, restoreVersion, deliverDocument, archiveDocument, daysUntilExpiry } from '../services/lifecycle.js';
 import { toMarkdown, toHtml, toDocxBuffer, toPdfBuffer } from '../services/export.js';
 import { normalizeTemplateConfig } from '../services/templateConfig.js';
 
@@ -38,6 +39,7 @@ router.get('/', requireAuth, (req: Request, res: Response) => {
   const rows = db
     .prepare(
       `SELECT d.id, d.title, d.name, d.status, d.country, d.region, d.language, d.credits_charged, d.created_at, d.updated_at,
+              d.delivered_at, d.renewed_at, d.archived_at, d.expires_at, d.version,
               dt.name as type_name, dt.icon as type_icon, dt.slug as type_slug
        FROM documents d LEFT JOIN document_types dt ON dt.id = d.document_type_id
        WHERE d.user_id = ? ORDER BY d.id DESC`
@@ -67,8 +69,8 @@ router.post('/', requireAuth, (req: Request, res: Response) => {
   const title = `Draft — ${docType.name}`;
   const info = db
     .prepare(
-      `INSERT INTO documents (user_id, document_type_id, title, name, country, region, data, status, language)
-       VALUES (?,?,?,?,?,?,?, 'draft', ?)`
+      `INSERT INTO documents (user_id, document_type_id, title, name, country, region, data, status, language, version)
+       VALUES (?,?,?,?,?,?,?, 'draft', ?, 0)`
     )
     .run(userId, document_type_id, title, name, country ?? null, region ?? null, JSON.stringify(data), language);
 
@@ -90,6 +92,7 @@ router.get('/:id', requireAuth, (req: Request, res: Response) => {
     document_type: docType,
     conformity: detail?.summary ?? null,
     conformity_checks: detail?.checks ?? null,
+    days_until_expiry: daysUntilExpiry(doc),
   });
 });
 
@@ -141,6 +144,52 @@ router.delete('/:id', requireAuth, (req: Request, res: Response) => {
   res.json({ ok: true });
 });
 
+// Cycle de vie (B3) : délivrance, archivage, versions et restauration.
+router.post('/:id/deliver', requireAuth, (req: Request, res: Response) => {
+  const { userId } = req as Request & { userId: number };
+  const doc = loadDoc(Number(req.params.id), userId);
+  if (!doc) return res.status(404).json({ error: 'Document introuvable' });
+  const body = z.object({ validity_days: z.number().int().positive().max(3650).optional().nullable() }).safeParse(req.body);
+  if (!body.success) return res.status(400).json({ error: body.error.issues[0]?.message ?? 'Données invalides' });
+  try {
+    const updated = deliverDocument(doc.id, body.data.validity_days);
+    res.json({ document: updated });
+  } catch (err) {
+    res.status(409).json({ error: err instanceof Error ? err.message : 'Délivrance impossible' });
+  }
+});
+
+router.post('/:id/archive', requireAuth, (req: Request, res: Response) => {
+  const { userId } = req as Request & { userId: number };
+  const doc = loadDoc(Number(req.params.id), userId);
+  if (!doc) return res.status(404).json({ error: 'Document introuvable' });
+  try {
+    const updated = archiveDocument(doc.id);
+    res.json({ document: updated });
+  } catch (err) {
+    res.status(409).json({ error: err instanceof Error ? err.message : 'Archivage impossible' });
+  }
+});
+
+router.get('/:id/versions', requireAuth, (req: Request, res: Response) => {
+  const { userId } = req as Request & { userId: number };
+  const doc = loadDoc(Number(req.params.id), userId);
+  if (!doc) return res.status(404).json({ error: 'Document introuvable' });
+  res.json({ versions: listVersions(doc.id), current_version: doc.version });
+});
+
+router.post('/:id/versions/:version/restore', requireAuth, (req: Request, res: Response) => {
+  const { userId } = req as Request & { userId: number };
+  const doc = loadDoc(Number(req.params.id), userId);
+  if (!doc) return res.status(404).json({ error: 'Document introuvable' });
+  try {
+    const updated = restoreVersion(doc.id, Number(req.params.version));
+    res.json({ document: updated });
+  } catch (err) {
+    res.status(409).json({ error: err instanceof Error ? err.message : 'Restauration impossible' });
+  }
+});
+
 router.post('/:id/generate', requireAuth, async (req: Request, res: Response) => {
   const { userId } = req as Request & { userId: number };
   const docId = Number(req.params.id);
@@ -181,12 +230,14 @@ router.post('/:id/generate', requireAuth, async (req: Request, res: Response) =>
       autofix: settings.conformity_autofix,
     });
     const title = extractTitle(finalContent, docType.name, doc.data as Record<string, unknown>);
-    db.prepare('UPDATE documents SET status = \'generated\', content = ?, title = ?, credits_charged = ?, updated_at = datetime(\'now\') WHERE id = ?').run(
-      finalContent,
-      title,
-      cost,
-      docId
-    );
+    // Cycle de vie : une génération sur un document délivré/renouvelé = renouvellement.
+    const nextStatus = doc.status === 'delivered' || doc.status === 'renewed' ? 'renewed' : 'generated';
+    db.prepare(
+      `UPDATE documents SET status = ?, content = ?, title = ?, credits_charged = ?,
+       renewed_at = CASE WHEN ? = 'renewed' THEN datetime('now') ELSE renewed_at END,
+       updated_at = datetime('now') WHERE id = ?`
+    ).run(nextStatus, finalContent, title, cost, nextStatus, docId);
+    recordVersion(docId, nextStatus === 'renewed' ? 'renewed' : 'generated', finalContent, outcome.summary?.score ?? null, null);
     const updated = loadDoc(docId, userId);
     res.json({ document: updated, trace, credits_charged: cost, conformity: outcome.summary, conformity_autofix_applied: outcome.autofixApplied });
   } catch (err) {
@@ -253,12 +304,14 @@ router.post('/:id/rework', requireAuth, async (req: Request, res: Response) => {
       autofix: settings.conformity_autofix,
     });
     const title = extractTitle(finalContent, docType.name, doc.data as Record<string, unknown>);
+    // Une modification ne change pas le statut de cycle de vie (la route exige status === 'generated' à l'entrée).
     db.prepare('UPDATE documents SET status = \'generated\', content = ?, title = ?, credits_charged = ?, updated_at = datetime(\'now\') WHERE id = ?').run(
       finalContent,
       title,
       cost,
       docId
     );
+    recordVersion(docId, 'rework', finalContent, outcome.summary?.score ?? null, null);
     const updated = loadDoc(docId, userId);
     res.json({ document: updated, trace, credits_charged: cost, conformity: outcome.summary, conformity_autofix_applied: outcome.autofixApplied });
   } catch (err) {

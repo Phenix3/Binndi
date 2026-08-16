@@ -20,6 +20,11 @@ import {
   BadgeCheck,
   ShieldAlert,
   ChevronDown,
+  PackageCheck,
+  Archive,
+  History,
+  RotateCcw,
+  CalendarClock,
 } from 'lucide-react';
 import { api, downloadFile } from '../lib/api';
 import { useToast } from '../components/ui/Toast';
@@ -27,7 +32,7 @@ import { Button } from '../components/ui/Button';
 import { Field } from '../components/ui/Field';
 import { Markdown } from '../components/Markdown';
 import { trDb } from '../lib/trDb';
-import type { ConformityCheck, ConformitySummary, Document, DocumentType } from '../lib/types';
+import type { ConformityCheck, ConformitySummary, Document, DocumentType, DocumentVersion } from '../lib/types';
 
 export default function DocumentView() {
   const { t } = useTranslation();
@@ -53,6 +58,12 @@ export default function DocumentView() {
   const [conformityChecks, setConformityChecks] = useState<ConformityCheck[] | null>(null);
   const [autofixApplied, setAutofixApplied] = useState(false);
   const [conformityOpen, setConformityOpen] = useState(false);
+  const [versions, setVersions] = useState<DocumentVersion[]>([]);
+  const [versionsOpen, setVersionsOpen] = useState(false);
+  const [delivering, setDelivering] = useState(false);
+  const [archiving, setArchiving] = useState(false);
+  const [restoring, setRestoring] = useState<number | null>(null);
+  const [daysUntilExpiry, setDaysUntilExpiry] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     const data = await api.get<{
@@ -60,11 +71,13 @@ export default function DocumentView() {
       document_type: DocumentType | null;
       conformity: ConformitySummary | null;
       conformity_checks: ConformityCheck[] | null;
+      days_until_expiry: number | null;
     }>(`/api/documents/${id}`);
     setDoc(data.document);
     setDocType(data.document_type);
     setConformity(data.conformity ?? null);
     setConformityChecks(data.conformity_checks ?? null);
+    setDaysUntilExpiry(data.days_until_expiry ?? null);
     if (data.document.data) {
       setValues(Object.fromEntries(Object.entries(data.document.data).map(([k, v]) => [k, String(v ?? '')])));
     }
@@ -134,6 +147,63 @@ export default function DocumentView() {
     }
   };
 
+  const loadVersions = useCallback(async () => {
+    if (!doc) return;
+    try {
+      const data = await api.get<{ versions: DocumentVersion[]; current_version: number }>(`/api/documents/${doc.id}/versions`);
+      setVersions(data.versions ?? []);
+    } catch {
+      // silencieux : l'historique reste fermé
+    }
+  }, [doc]);
+
+  const deliver = async () => {
+    if (!doc) return;
+    setDelivering(true);
+    try {
+      const data = await api.post<{ document: Document }>(`/api/documents/${doc.id}/deliver`);
+      setDoc(data.document);
+      push('success', t('docview.deliverSuccess'));
+    } catch (err) {
+      push('error', (err as Error).message);
+      load();
+    } finally {
+      setDelivering(false);
+    }
+  };
+
+  const archive = async () => {
+    if (!doc) return;
+    if (!window.confirm(t('docview.archiveConfirm'))) return;
+    setArchiving(true);
+    try {
+      const data = await api.post<{ document: Document }>(`/api/documents/${doc.id}/archive`);
+      setDoc(data.document);
+      push('success', t('docview.archiveSuccess'));
+    } catch (err) {
+      push('error', (err as Error).message);
+    } finally {
+      setArchiving(false);
+    }
+  };
+
+  const restore = async (version: number) => {
+    if (!doc) return;
+    if (!window.confirm(t('docview.restoreConfirm', { version }))) return;
+    setRestoring(version);
+    try {
+      const data = await api.post<{ document: Document }>(`/api/documents/${doc.id}/versions/${version}/restore`);
+      setDoc(data.document);
+      push('success', t('docview.restoreSuccess', { version }));
+      setVersionsOpen(false);
+      await load();
+    } catch (err) {
+      push('error', (err as Error).message);
+    } finally {
+      setRestoring(null);
+    }
+  };
+
   const rework = async () => {
     if (!doc) return;
     const instruction = reworkText.trim();
@@ -180,8 +250,23 @@ export default function DocumentView() {
     generated: { label: t('docview.statusGenerated'), cls: 'bg-forest-100 text-forest-700', icon: <CheckCircle2 size={14} /> },
     draft: { label: t('docview.statusDraft'), cls: 'bg-sand-200 text-ink/60', icon: <Clock3 size={14} /> },
     generating: { label: t('docview.statusGenerating'), cls: 'bg-gold-400/20 text-gold-600', icon: <Loader2 size={14} className="animate-spin" /> },
+    delivered: { label: t('docview.statusDelivered'), cls: 'bg-sky-100 text-sky-700', icon: <PackageCheck size={14} /> },
+    renewed: { label: t('docview.statusRenewed'), cls: 'bg-violet-100 text-violet-700', icon: <RefreshCw size={14} /> },
+    archived: { label: t('docview.statusArchived'), cls: 'bg-ink/10 text-ink/55', icon: <Archive size={14} /> },
     error: { label: t('docview.statusError'), cls: 'bg-red-100 text-red-700', icon: <AlertTriangle size={14} /> },
   }[doc.status];
+
+  const canDeliver = doc.status === 'generated' && doc.content;
+  const canRenew = (doc.status === 'delivered' || doc.status === 'renewed') && doc.content;
+  const canArchive = doc.status !== 'archived' && doc.status !== 'generating' && doc.status !== 'draft' && doc.status !== 'error';
+  const expiryBadge =
+    (doc.status === 'delivered' || doc.status === 'renewed') && daysUntilExpiry !== null
+      ? daysUntilExpiry <= 0
+        ? { label: t('docview.expired'), cls: 'bg-red-100 text-red-700' }
+        : daysUntilExpiry <= 30
+          ? { label: t('docview.expiresSoon', { days: daysUntilExpiry }), cls: 'bg-gold-400/20 text-gold-600' }
+          : { label: t('docview.validUntil', { days: daysUntilExpiry }), cls: 'bg-sand-200 text-ink/55' }
+      : null;
 
   return (
     <div className="container-app py-10">
@@ -222,6 +307,12 @@ export default function DocumentView() {
                 <PencilLine size={15} />
               </button>
               <span className={`badge ${statusChip.cls}`}>{statusChip.icon}{statusChip.label}</span>
+              {expiryBadge && (
+                <span className={`badge ${expiryBadge.cls}`}>
+                  <CalendarClock size={14} />
+                  {expiryBadge.label}
+                </span>
+              )}
               {conformity && isGenerated && (
                 <ConformityBadge
                   conformity={conformity}
@@ -281,6 +372,37 @@ export default function DocumentView() {
                 <RefreshCw size={15} />
                 {t('docview.regenerate', { count: docType?.credits_cost ?? 0 })}
               </Button>
+              {canDeliver && (
+                <Button variant="soft" size="sm" onClick={deliver} loading={delivering}>
+                  <PackageCheck size={15} />
+                  {t('docview.deliver')}
+                </Button>
+              )}
+              {canRenew && (
+                <Button variant="soft" size="sm" onClick={generate} loading={isGenerating}>
+                  <RefreshCw size={15} />
+                  {t('docview.renew', { count: docType?.credits_cost ?? 0 })}
+                </Button>
+              )}
+              {canArchive && (
+                <Button variant="ghost" size="sm" onClick={archive} loading={archiving}>
+                  <Archive size={15} />
+                  {t('docview.archive')}
+                </Button>
+              )}
+              {isGenerated && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setVersionsOpen((o) => !o);
+                    if (!versionsOpen) loadVersions();
+                  }}
+                >
+                  <History size={15} />
+                  {t('docview.history')}
+                </Button>
+              )}
               <Button variant="accent" size="sm" onClick={() => window.print()}>
                 <Printer size={15} />
                 {t('docview.print')}
@@ -371,6 +493,81 @@ export default function DocumentView() {
               </Button>
             </div>
           </div>
+        </div>
+      )}
+
+      {isGenerated && versionsOpen && (
+        <div className="card print:hidden mt-5 p-6 animate-fade-up">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <h2 className="font-display text-lg font-semibold text-forest-900">
+                <History size={16} className="mr-1.5 inline text-forest-700" />
+                {t('docview.historyTitle')}
+              </h2>
+              <p className="mt-1 text-sm text-ink/55">{t('docview.historyHint', { version: doc.version })}</p>
+            </div>
+            <button
+              onClick={() => setVersionsOpen(false)}
+              className="rounded-lg p-1.5 text-ink/35 transition hover:bg-sand-200 hover:text-ink"
+              title={t('common.cancel')}
+            >
+              <X size={16} />
+            </button>
+          </div>
+          {versions.length === 0 ? (
+            <p className="mt-4 text-sm text-ink/50">{t('docview.historyEmpty')}</p>
+          ) : (
+            <ul className="mt-4 space-y-2">
+              {versions.map((v) => {
+                const isCurrent = v.version === doc.version;
+                const srcLabel =
+                  v.source === 'generated'
+                    ? t('docview.versionGenerated')
+                    : v.source === 'rework'
+                      ? t('docview.versionRework')
+                      : v.source === 'renewed'
+                        ? t('docview.versionRenewed')
+                        : t('docview.versionRestore');
+                return (
+                  <li
+                    key={v.id}
+                    className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 ${
+                      isCurrent ? 'border-forest-300 bg-forest-50' : 'border-ink/10 bg-white'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center gap-2.5 text-sm">
+                      <span className="font-semibold text-forest-900">{t('docview.versionLabel', { version: v.version })}</span>
+                      <span className="rounded-md bg-sand-200 px-2 py-0.5 text-xs font-medium text-ink/55">{srcLabel}</span>
+                      {v.conformity_score !== null && (
+                        <span
+                          className={`rounded-md px-2 py-0.5 text-xs font-semibold ${
+                            v.conformity_score >= 80 ? 'bg-forest-100 text-forest-700' : 'bg-gold-400/20 text-gold-600'
+                          }`}
+                        >
+                          {t('docview.versionScore', { score: v.conformity_score })}
+                        </span>
+                      )}
+                      <span className="text-xs text-ink/40">
+                        {new Date(v.created_at + 'Z').toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                      </span>
+                    </div>
+                    {!isCurrent && doc.status !== 'archived' && (
+                      <Button
+                        variant="soft"
+                        size="sm"
+                        loading={restoring === v.version}
+                        onClick={() => restore(v.version)}
+                      >
+                        <RotateCcw size={13} />
+                        {t('docview.restore')}
+                      </Button>
+                    )}
+                    {isCurrent && <span className="text-xs font-semibold text-forest-700">{t('docview.currentVersion')}</span>}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </div>
       )}
 

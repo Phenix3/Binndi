@@ -241,3 +241,39 @@ if (!columnExists('documents', 'conformity_score')) {
 if (!columnExists('documents', 'format_variant_id')) {
   db.exec(`ALTER TABLE documents ADD COLUMN format_variant_id INTEGER`);
 }
+
+// Cycle de vie (B3) : dates de délivrance / renouvellement / archivage, expiration et version courante.
+if (!columnExists('documents', 'delivered_at')) {
+  db.exec(`ALTER TABLE documents ADD COLUMN delivered_at TEXT`);
+}
+
+if (!columnExists('documents', 'renewed_at')) {
+  db.exec(`ALTER TABLE documents ADD COLUMN renewed_at TEXT`);
+}
+
+if (!columnExists('documents', 'archived_at')) {
+  db.exec(`ALTER TABLE documents ADD COLUMN archived_at TEXT`);
+}
+
+if (!columnExists('documents', 'expires_at')) {
+  db.exec(`ALTER TABLE documents ADD COLUMN expires_at TEXT`);
+}
+
+if (!columnExists('documents', 'version')) {
+  db.exec(`ALTER TABLE documents ADD COLUMN version INTEGER NOT NULL DEFAULT 0`);
+}
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS document_versions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  document_id INTEGER NOT NULL,
+  version INTEGER NOT NULL,
+  content TEXT,
+  conformity_score REAL,
+  format_variant_id INTEGER,
+  source TEXT NOT NULL DEFAULT 'generated', -- generated | rework | renewed | restore
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_doc_versions_document ON document_versions(document_id, version);
+`);
