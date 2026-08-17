@@ -12,6 +12,7 @@ import {
   Settings,
   ShieldCheck,
   ClipboardCheck,
+  Sparkles,
 } from 'lucide-react';
 
 export default function AdminLayout() {
@@ -24,6 +25,7 @@ export default function AdminLayout() {
     { to: '/admin/agents', label: t('admin.nav.agents'), icon: Bot },
     { to: '/admin/rework-refusals', label: t('admin.nav.reworkRefusals'), icon: ShieldAlert },
     { to: '/admin/deliveries', label: t('admin.nav.deliveries'), icon: ClipboardCheck },
+    { to: '/admin/enrichment', label: t('admin.nav.enrichment'), icon: Sparkles },
     { to: '/admin/providers', label: t('admin.nav.providers'), icon: Cable },
     { to: '/admin/packages', label: t('admin.nav.packages'), icon: Package },
     { to: '/admin/currencies', label: t('admin.nav.currencies'), icon: Coins },

@@ -212,6 +212,22 @@ CREATE TABLE IF NOT EXISTS deliveries (
 CREATE INDEX IF NOT EXISTS idx_deliveries_document ON deliveries(document_id);
 CREATE INDEX IF NOT EXISTS idx_deliveries_user ON deliveries(user_id);
 CREATE INDEX IF NOT EXISTS idx_deliveries_variant ON deliveries(format_variant_id);
+
+-- Audit des enrichissements de variants (B4 phase 3) : chaque suggestion appliquée
+-- par un admin est tracée (qui, quoi, quand). L'écriture dans doc_format_variants
+-- reste TOUJOURS une décision humaine — cette table est la trace, jamais la source.
+CREATE TABLE IF NOT EXISTS variant_suggestions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  variant_id INTEGER NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('mention','attachment','recipient','closing')),
+  value TEXT NOT NULL,
+  applied_by INTEGER NOT NULL,
+  applied_at TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY (variant_id) REFERENCES doc_format_variants(id) ON DELETE CASCADE,
+  FOREIGN KEY (applied_by) REFERENCES users(id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_variant_suggestions_variant ON variant_suggestions(variant_id);
 `);
 
 function columnExists(table: string, column: string): boolean {

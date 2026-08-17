@@ -435,6 +435,7 @@
       "agents": "AI agents",
       "reworkRefusals": "Harness refusals",
       "deliveries": "Document acceptance",
+      "enrichment": "Format enrichment",
       "providers": "AI providers",
       "packages": "Credit packs",
       "currencies": "Currencies",
@@ -510,6 +511,25 @@
       "noReason": "No reason",
       "answeredCount": "{{count}} verdicts",
       "progressHint": "{{accepted}} accepted · {{rejected}} rejected · {{total}} deliveries"
+    },
+    "enrichment": {
+      "title": "Format enrichment",
+      "subtitle": "Spec suggestions derived from post-delivery rejection reasons (B4). Writing to a variant remains an admin decision — nothing changes without your approval.",
+      "empty": "No rejection with a reason yet. Suggestions will appear here as soon as documents are rejected after delivery.",
+      "noVariant": "No applicable variant for this context",
+      "createVariant": "Create a variant",
+      "verified": "Verified",
+      "notVerified": "Not verified",
+      "rejectionCount": "{{count}} rejections",
+      "candidatesTitle": "Suggestions",
+      "kindMention": "Mention",
+      "kindAttachment": "Attachment",
+      "kindRecipient": "Recipient",
+      "kindClosing": "Closing",
+      "frequency": "mentioned {{count}} times",
+      "alreadyApplied": "Already in the variant",
+      "apply": "Add",
+      "samplesTitle": "Rejection details (sample)"
     },
     "notifications": {
       "bell": "Notifications",

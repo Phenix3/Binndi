@@ -321,3 +321,34 @@ export interface RecentRejection {
   details: string | null;
   feedback_at: string;
 }
+
+// ---------- Enrichissement des variants depuis les rejets (B4, phase 3) ----------
+
+export type EnrichmentKind = 'mention' | 'attachment' | 'recipient' | 'closing';
+
+export interface VariantCandidate {
+  kind: EnrichmentKind;
+  value: string;
+  frequency: number;
+  already_applied: boolean;
+}
+
+export interface EnrichmentSample {
+  details: string;
+  feedback_at: string;
+}
+
+export interface VariantEnrichmentGroup {
+  variant_id: number | null;
+  document_type_id: number;
+  type_name: string | null;
+  country: string | null;
+  region: string | null;
+  institution_kind: InstitutionKind | null;
+  verified: boolean;
+  is_active: boolean;
+  total_rejections: number;
+  by_reason: { reason: RejectionReason; count: number }[];
+  candidates: VariantCandidate[];
+  samples: EnrichmentSample[];
+}

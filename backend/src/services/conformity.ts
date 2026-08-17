@@ -50,7 +50,7 @@ export function normalizeFormatVariant(raw: unknown): FormatVariantSpec {
 
 // ---------- Résolution du variant (DONNÉE) ----------
 
-interface FormatVariantRow {
+export interface FormatVariantRow {
   id: number;
   document_type_id: number;
   country: string | null;
@@ -65,7 +65,7 @@ interface FormatVariantRow {
   updated_at: string;
 }
 
-function parseVariantRow(row: FormatVariantRow): FormatVariant {
+export function parseVariantRow(row: FormatVariantRow): FormatVariant {
   let spec: unknown = {};
   try {
     spec = JSON.parse(row.spec);

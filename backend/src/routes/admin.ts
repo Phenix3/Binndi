@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { db } from '../db.js';
 import { requireAuth, requireAdmin } from '../middleware/auth.js';
 import { acceptanceStats, recentRejections } from '../services/acceptance.js';
+import { rejectionInsights, applyVariantSuggestion, EnrichmentError } from '../services/enrichment.js';
 import { setSetting, getSettings, getSetting, listCurrencies } from '../services/settings.js';
 import { isMailConfigured, sendMail } from '../services/mailer.js';
 import { listAvailableModels } from '../services/ai.js';
@@ -754,6 +755,31 @@ router.get('/overview', (_req: Request, res: Response) => {
 router.get('/deliveries', (_req: Request, res: Response) => {
   const stats = acceptanceStats();
   res.json({ stats, recent: recentRejections(15) });
+});
+
+// ---------- Enrichissement des variants depuis les rejets (B4, phase 3) ----------
+const enrichmentApplySchema = z.object({
+  variant_id: z.number().int().positive(),
+  kind: z.enum(['mention', 'attachment', 'recipient', 'closing']),
+  value: z.string().min(1).max(1000),
+});
+
+router.get('/enrichment', (_req: Request, res: Response) => {
+  res.json({ groups: rejectionInsights() });
+});
+
+router.post('/enrichment/apply', (req: Request, res: Response) => {
+  const parsed = enrichmentApplySchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Données invalides' });
+  const { userId } = req as Request & { userId: number };
+  const { variant_id, kind, value } = parsed.data;
+  try {
+    const { variant, suggestion } = applyVariantSuggestion(variant_id, kind, value, userId);
+    res.json({ format_variant: variant, suggestion });
+  } catch (err) {
+    if (err instanceof EnrichmentError) return res.status(err.status).json({ error: err.message });
+    throw err;
+  }
 });
 
 export default router;

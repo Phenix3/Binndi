@@ -93,7 +93,7 @@ src/
 
 ### Base de données (schéma clé)
 
-Tables : `users`, `providers`, `agents`, `document_types`, `documents`, `credit_packages`, `transactions`, `settings` (key/value), `currencies`.
+Tables : `users`, `providers`, `agents`, `document_types`, `documents`, `credit_packages`, `transactions`, `settings` (key/value), `currencies`, `rework_refusals`, `notifications`, `doc_format_variants`, `document_versions`, `deliveries`, `variant_suggestions`.
 
 - `documents.status` : `draft` → `generating` → `generated` | `error`.
 - Rôles d'agents : `writer` (rédacteur), `reviewer` (correcteur), `localizer` (adaptateur régional).
@@ -173,6 +173,18 @@ Mesure réelle du KPI « documents acceptés / documents générés » : chaque 
 - Vérifications : `npx tsx scripts/verifyAcceptance.ts` (42 cas, sans IA).
 
 Le sondage est une couche orthogonale au cycle de vie : aucune transition de statut, aucun débit, aucun e-mail. Ne jamais rendre les motifs de rejet ou le dénominateur du taux configurables.
+
+### Enrichissement des variants (`services/enrichment.ts`)
+
+Boucle d'apprentissage de B1+B2 : les **détails libres des rejets** (B4) sont agrégés par variant (et par contexte sans variant) et transformés en **suggestions de spec** — l'écriture reste **toujours une décision d'admin** :
+
+- **Extraction pure et déterministe** (sans IA) : `extractCandidatePhrases` (n-grammes 2–4, stopwords fr/en en bordure, comptage **une fois par détail**, seuil `minFrequency` ≥ 2, frontières de phrase `. ! ? ;`, redondance retirée — le fragment le plus long gagne). Valeurs normalisées via `normFragment` (accents supprimés).
+- **`rejectionInsights()`** (admin) : rejets `accepted=0` groupés par `format_variant_id` ; les rejets **sans variant** sont groupés par (type × pays) — signal de couverture. Par groupe : `total_rejections`, `by_reason` (motifs fermés B4), `candidates`, `samples` (détails récents). Candidats par motif : `mentions` → mention, `pieces` → pièce jointe (n-grammes) ; `destinataire` → destinataire, `registre` → formule de politesse (détail complet). `already_applied` = déjà dans le spec courant OU dans l'audit (comparaison normalisée).
+- **`applyVariantSuggestion(variantId, kind, value, adminId)`** : uniquement via `POST /api/admin/enrichment/apply` (Zod, admin requis). Garde-fous : 404 (variant inconnu), 400 (vide / kind invalide / trop long — caps 300/300/500/1000 / liste pleine à 20), 409 (déjà présente, dédup normalisée). Mention/pièce ajoutées à la liste, destinataire/formule remplacés ; **chaque application est tracée** dans `variant_suggestions` (audit : variant, kind, valeur, admin, date).
+- Endpoints : `GET /api/admin/enrichment` (groupes triés par rejets décroissants) ; `POST /api/admin/enrichment/apply`. UI : page « Enrichissement des formats » (`AdminEnrichment`, icône `Sparkles`, lien « Créer un variant » pour les contextes sans variant).
+- Vérifications : `npx tsx scripts/verifyEnrichment.ts` (43 cas, sans IA).
+
+Ne jamais écrire dans `doc_format_variants` depuis un flux automatique : toute suggestion passe par l'endpoint admin. La table `variant_suggestions` est une trace, jamais une source d'écriture.
 
 ### Export (`services/export.ts`)
 

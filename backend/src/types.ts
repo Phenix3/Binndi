@@ -300,3 +300,44 @@ export interface AcceptanceStats {
   by_variant: AcceptanceGroup[];
   rejection_reasons: { reason: RejectionReason | 'none'; count: number }[];
 }
+
+// ---------- Enrichissement des variants depuis les rejets (B4, phase 3) ----------
+
+/** Types de candidats de spec proposés depuis les motifs de rejet (écriture admin uniquement). */
+export type EnrichmentKind = 'mention' | 'attachment' | 'recipient' | 'closing';
+
+export interface VariantCandidate {
+  kind: EnrichmentKind;
+  value: string;
+  frequency: number;
+  already_applied: boolean;
+}
+
+export interface EnrichmentSample {
+  details: string;
+  feedback_at: string;
+}
+
+export interface VariantEnrichmentGroup {
+  variant_id: number | null;
+  document_type_id: number;
+  type_name: string | null;
+  country: string | null;
+  region: string | null;
+  institution_kind: InstitutionKind | null;
+  verified: boolean;
+  is_active: boolean;
+  total_rejections: number;
+  by_reason: { reason: RejectionReason; count: number }[];
+  candidates: VariantCandidate[];
+  samples: EnrichmentSample[];
+}
+
+export interface VariantSuggestion {
+  id: number;
+  variant_id: number;
+  kind: EnrichmentKind;
+  value: string;
+  applied_by: number;
+  applied_at: string;
+}

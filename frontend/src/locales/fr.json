@@ -435,6 +435,7 @@
       "agents": "Agents IA",
       "reworkRefusals": "Refus du harness",
       "deliveries": "Acceptation des documents",
+      "enrichment": "Enrichissement des formats",
       "providers": "Fournisseurs IA",
       "packages": "Packs de crédits",
       "currencies": "Devises",
@@ -510,6 +511,25 @@
       "noReason": "Sans motif",
       "answeredCount": "{{count}} verdicts",
       "progressHint": "{{accepted}} acceptés · {{rejected}} refusés · {{total}} remises"
+    },
+    "enrichment": {
+      "title": "Enrichissement des formats",
+      "subtitle": "Suggestions de spec dérivées des motifs de rejet post-livraison (B4). L'écriture d'un variant reste une décision d'admin — rien n'est modifié sans votre validation.",
+      "empty": "Aucun rejet avec motif pour le moment. Les suggestions apparaîtront ici dès que des documents auront été refusés après livraison.",
+      "noVariant": "Aucun variant applicable à ce contexte",
+      "createVariant": "Créer un variant",
+      "verified": "Vérifié",
+      "notVerified": "Non vérifié",
+      "rejectionCount": "{{count}} rejets",
+      "candidatesTitle": "Suggestions",
+      "kindMention": "Mention",
+      "kindAttachment": "Pièce jointe",
+      "kindRecipient": "Destinataire",
+      "kindClosing": "Formule",
+      "frequency": "mentionné {{count}} fois",
+      "alreadyApplied": "Déjà dans le variant",
+      "apply": "Ajouter",
+      "samplesTitle": "Détails des rejets (échantillon)"
     },
     "notifications": {
       "bell": "Notifications",
