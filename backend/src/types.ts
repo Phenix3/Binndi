@@ -181,6 +181,7 @@ export interface Settings {
   rework_refusal_grace_days: number;
   rework_refusal_grace_alert_days: number;
   conformity_autofix: boolean;
+  acceptance_reminder_days: number;
   mail_enabled: boolean;
   smtp_host: string;
   smtp_port: number;

@@ -301,6 +301,12 @@ if (!columnExists('documents', 'version')) {
   db.exec(`ALTER TABLE documents ADD COLUMN version INTEGER NOT NULL DEFAULT 0`);
 }
 
+// Relance du sondage d'acceptation (B4 phase 3) : date du (seul) e-mail de relance
+// envoyé pour une remise sans verdict — NULL = jamais relancée, une relance max (D1).
+if (!columnExists('deliveries', 'reminded_at')) {
+  db.exec(`ALTER TABLE deliveries ADD COLUMN reminded_at TEXT`);
+}
+
 db.exec(`
 CREATE TABLE IF NOT EXISTS document_versions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

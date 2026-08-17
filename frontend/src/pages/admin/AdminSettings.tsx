@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Save, Loader2, Coins, Cable, Bot, ShieldAlert, Mail } from 'lucide-react';
+import { Save, Loader2, Coins, Cable, Bot, ShieldAlert, Mail, MailCheck } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useAuth } from '../../lib/store';
 import { useToast } from '../../components/ui/Toast';
@@ -34,6 +34,7 @@ export default function AdminSettings() {
     rework_refusal_grace_days: '7',
     rework_refusal_grace_alert_days: '2',
     conformity_autofix: true,
+    acceptance_reminder_days: '7',
     mail_enabled: false,
     smtp_host: '',
     smtp_port: '587',
@@ -65,6 +66,7 @@ export default function AdminSettings() {
           rework_refusal_grace_days: String(settings.rework_refusal_grace_days ?? 7),
           rework_refusal_grace_alert_days: String(settings.rework_refusal_grace_alert_days ?? 2),
           conformity_autofix: settings.conformity_autofix ?? true,
+          acceptance_reminder_days: String(settings.acceptance_reminder_days ?? 7),
           mail_enabled: settings.mail_enabled ?? false,
           smtp_host: settings.smtp_host ?? '',
           smtp_port: String(settings.smtp_port ?? 587),
@@ -114,6 +116,7 @@ export default function AdminSettings() {
         rework_refusal_grace_days: Number(form.rework_refusal_grace_days) || 0,
         rework_refusal_grace_alert_days: Number(form.rework_refusal_grace_alert_days) || 0,
         conformity_autofix: form.conformity_autofix,
+        acceptance_reminder_days: Number(form.acceptance_reminder_days) || 0,
         mail_enabled: form.mail_enabled,
         smtp_host: form.smtp_host,
         smtp_port: Number(form.smtp_port) || 587,
@@ -281,6 +284,22 @@ export default function AdminSettings() {
             {t('admin.settings.conformityAutofix')}
           </label>
           <p className="mt-1.5 text-xs text-ink/45">{t('admin.settings.conformityAutofixHint')}</p>
+        </section>
+
+        <section className="card p-6">
+          <h2 className="font-display text-lg font-semibold text-forest-900">{t('admin.settings.acceptanceReminderSection')}</h2>
+          <div className="mt-4 max-w-sm">
+            <label className="label flex items-center gap-1.5"><MailCheck size={14} /> {t('admin.settings.acceptanceReminderDays')}</label>
+            <input
+              className="input"
+              type="number"
+              min={0}
+              max={3650}
+              value={form.acceptance_reminder_days}
+              onChange={set('acceptance_reminder_days')}
+            />
+            <p className="mt-1.5 text-xs text-ink/45">{t('admin.settings.acceptanceReminderDaysHint')}</p>
+          </div>
         </section>
 
         <section className="card p-6">

@@ -408,6 +408,7 @@ router.patch('/settings', (req: Request, res: Response) => {
       rework_refusal_grace_days: z.number().int().min(0).max(3650).optional(),
       rework_refusal_grace_alert_days: z.number().int().min(0).max(3650).optional(),
       conformity_autofix: z.boolean().optional(),
+      acceptance_reminder_days: z.number().int().min(0).max(3650).optional(),
       mail_enabled: z.boolean().optional(),
       smtp_host: z.string().max(255).optional(),
       smtp_port: z.number().int().min(1).max(65535).optional(),
@@ -437,6 +438,7 @@ router.patch('/settings', (req: Request, res: Response) => {
   if (s.rework_refusal_grace_days !== undefined) setSetting('rework_refusal_grace_days', String(s.rework_refusal_grace_days));
   if (s.rework_refusal_grace_alert_days !== undefined) setSetting('rework_refusal_grace_alert_days', String(s.rework_refusal_grace_alert_days));
   if (s.conformity_autofix !== undefined) setSetting('conformity_autofix', s.conformity_autofix ? '1' : '0');
+  if (s.acceptance_reminder_days !== undefined) setSetting('acceptance_reminder_days', String(s.acceptance_reminder_days));
   if (s.mail_enabled !== undefined) setSetting('mail_enabled', s.mail_enabled ? '1' : '0');
   if (s.smtp_host !== undefined) setSetting('smtp_host', s.smtp_host);
   if (s.smtp_port !== undefined) setSetting('smtp_port', String(s.smtp_port));

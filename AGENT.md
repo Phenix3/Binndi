@@ -174,6 +174,14 @@ Mesure réelle du KPI « documents acceptés / documents générés » : chaque 
 
 Le sondage est une couche orthogonale au cycle de vie : aucune transition de statut, aucun débit, aucun e-mail. Ne jamais rendre les motifs de rejet ou le dénominateur du taux configurables.
 
+**Relance du sondage par e-mail (B4 phase 3)** : un balayage périodique (démarrage + toutes les 30 min dans `index.ts`, pattern `sweepGraceExpirations`) envoie **un** e-mail de relance aux remises sans verdict plus anciennes que `acceptance_reminder_days` jours (réglage admin, défaut 7, **0 = désactivé**) :
+
+- `pendingAcceptanceReminders(days)` : éligibilité verrouillée (`accepted IS NULL AND feedback_at IS NULL AND reminded_at IS NULL`, document `delivered`/`renewed`, `created_at <= now - N jours`) ;
+- `deliveries.reminded_at` : marqueur d'envoi — **une seule relance par remise** (D1) ; posé uniquement si l'envoi n'a pas levé (un échec SMTP laisse la remise éligible au prochain balayage, log `[acceptance] reminder-failed`) ;
+- `buildAcceptanceReminderMail` (`services/mailer.ts`) : builder **pur** (sujet « Votre document « … » a-t-il été accepté ? », corps en français, HTML escapé) — testé sans SMTP via le paramètre `sender` injectable de `sweepAcceptanceReminders` ;
+- UI : réglage dans `AdminSettings` (carte « Sondage d'acceptation (B4) »).
+- Vérifications : `npx tsx scripts/verifyReminder.ts` (28 cas, sans IA).
+
 ### Enrichissement des variants (`services/enrichment.ts`)
 
 Boucle d'apprentissage de B1+B2 : les **détails libres des rejets** (B4) sont agrégés par variant (et par contexte sans variant) et transformés en **suggestions de spec** — l'écriture reste **toujours une décision d'admin** :

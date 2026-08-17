@@ -2,6 +2,8 @@ import { db } from '../db.js';
 import type { AcceptanceGroup, AcceptanceStats, Delivery, DeliveryFeedbackInput, RejectionReason } from '../types.js';
 import { REJECTION_REASONS } from '../types.js';
 import { getCountry } from '../data/countries.js';
+import { getSetting } from './settings.js';
+import { buildAcceptanceReminderMail, sendMail } from './mailer.js';
 
 /**
  * Boucle d'acceptation (B4) — VERROUILLÉE (même philosophie que le harness).
@@ -224,6 +226,88 @@ export function acceptanceStats(): AcceptanceStats {
     by_variant: byVariant,
     rejection_reasons: reasons,
   };
+}
+
+// ---------- Relance du sondage par e-mail (B4, phase 3) ----------
+
+export interface PendingReminder {
+  delivery_id: number;
+  document_id: number;
+  doc_title: string;
+  type_name: string | null;
+  user_id: number;
+  user_name: string;
+  user_email: string;
+}
+
+export interface ReminderMail {
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+}
+
+/**
+ * Remises sans verdict éligibles à une relance : `accepted IS NULL`, jamais relancées
+ * (`reminded_at IS NULL`), document en période de validité (`delivered`/`renewed`, non
+ * archivé), et remise plus ancienne que `days` jours. RÈGLES de code verrouillées.
+ */
+export function pendingAcceptanceReminders(days: number): PendingReminder[] {
+  if (days <= 0) return [];
+  return db
+    .prepare(
+      `SELECT dv.id as delivery_id, d.id as document_id, d.title as doc_title, dt.name as type_name,
+              u.id as user_id, u.name as user_name, u.email as user_email
+       FROM deliveries dv
+       JOIN documents d ON d.id = dv.document_id
+       JOIN users u ON u.id = dv.user_id
+       LEFT JOIN document_types dt ON dt.id = d.document_type_id
+       WHERE dv.accepted IS NULL AND dv.feedback_at IS NULL AND dv.reminded_at IS NULL
+         AND d.status IN ('delivered', 'renewed')
+         AND dv.created_at <= datetime('now', ?)
+       ORDER BY dv.id ASC`
+    )
+    .all(`-${Math.max(1, Math.floor(days))} days`) as PendingReminder[];
+}
+
+/** Marque une remise comme relancée (une seule relance par remise, D1). */
+export function markDeliveryReminded(deliveryId: number): void {
+  db.prepare("UPDATE deliveries SET reminded_at = datetime('now') WHERE id = ?").run(deliveryId);
+}
+
+/**
+ * Balayage de relance du sondage : envoie un e-mail aux remises sans verdict plus anciennes
+ * que `acceptance_reminder_days` jours (0 = désactivé). `sender` est injectable (tests) ;
+ * par défaut, envoi via le mailer (repli console en dev). Une remise n'est marquée relancée
+ * que si l'envoi n'a pas levé — un échec reste éligible au prochain balayage. Ne lève jamais.
+ * Renvoie le nombre d'e-mails envoyés.
+ */
+export async function sweepAcceptanceReminders(daysOverride?: number, sender?: (mail: ReminderMail) => Promise<void>): Promise<number> {
+  const days = daysOverride ?? Math.max(0, Number(getSetting('acceptance_reminder_days') ?? 7));
+  const pending = pendingAcceptanceReminders(days);
+  if (pending.length === 0) return 0;
+  const siteName = getSetting('site_name') ?? 'AfroDocs';
+  let sent = 0;
+  for (const p of pending) {
+    const mail = buildAcceptanceReminderMail({
+      userName: p.user_name,
+      userEmail: p.user_email,
+      siteName,
+      docTitle: p.doc_title,
+      typeName: p.type_name ?? undefined,
+      days,
+    });
+    try {
+      if (sender) await sender(mail);
+      else await sendMail(mail);
+      markDeliveryReminded(p.delivery_id);
+      sent += 1;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.log(`[acceptance] reminder-failed delivery=${p.delivery_id} : ${message.slice(0, 200)}`);
+    }
+  }
+  return sent;
 }
 
 /** Rejets récents pour l'admin (utilisateur, document, motif, détail, date). */

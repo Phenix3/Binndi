@@ -281,6 +281,65 @@ export function buildAdminUserWarnedMail(opts: {
   return { subject, text, html };
 }
 
+/**
+ * Compose l'e-mail de relance du sondage d'acceptation (B4, phase 3) — pur, testable.
+ * Envoyé une seule fois par remise sans verdict (`deliveries.reminded_at`), `days` jours
+ * après la remise : l'utilisateur est invité à indiquer si son document a été accepté
+ * par l'administration (2 clics depuis son compte).
+ */
+export function buildAcceptanceReminderMail(opts: {
+  userName: string;
+  userEmail: string;
+  siteName: string;
+  docTitle: string;
+  typeName?: string;
+  days: number;
+}): { to: string; subject: string; text: string; html: string } {
+  const { userName, userEmail, siteName, docTitle } = opts;
+  const days = Math.max(1, Math.floor(opts.days));
+  const typeLine = opts.typeName ? ` (${opts.typeName})` : '';
+  const subject = `Votre document « ${docTitle} » a-t-il été accepté ?`;
+  const text = [
+    `Bonjour ${userName},`,
+    '',
+    `Il y a ${days} jour${days > 1 ? 's' : ''}, vous avez délivré le document « ${docTitle} »${typeLine}. A-t-il été accepté par l'administration ?`,
+    '',
+    'Votre réponse prend moins d’une minute :',
+    '- Connectez-vous à votre compte et ouvrez le document concerné ;',
+    '- Indiquez si oui ou non, et le motif en cas de refus.',
+    '',
+    'Votre retour nous permet d’améliorer la conformité de nos documents pour vous et tous les utilisateurs.',
+    '',
+    'Merci de votre confiance.',
+    `L’équipe ${siteName}`,
+  ].join('\n');
+  const html = [
+    `<p>Bonjour <strong>${escapeHtml(userName)}</strong>,</p>`,
+    `<p>Il y a ${days} jour${days > 1 ? 's' : ''}, vous avez délivré le document « <strong>${escapeHtml(docTitle)}</strong> »${escapeHtml(typeLine)}. A-t-il été accepté par l'administration ?</p>`,
+    '<p><strong>Votre réponse prend moins d’une minute :</strong></p>',
+    '<ul>',
+    '<li>Connectez-vous à votre compte et ouvrez le document concerné ;</li>',
+    '<li>Indiquez si oui ou non, et le motif en cas de refus.</li>',
+    '</ul>',
+    '<p>Votre retour nous permet d’améliorer la conformité de nos documents pour vous et tous les utilisateurs.</p>',
+    `<p>Merci de votre confiance.<br>L’équipe ${escapeHtml(siteName)}</p>`,
+  ].join('\n');
+  return { to: userEmail, subject, text, html };
+}
+
+/** Envoie l'e-mail de relance du sondage (ne lève jamais : les échecs sont journalisés par l'appelant). */
+export function sendAcceptanceReminderEmail(opts: {
+  userName: string;
+  userEmail: string;
+  siteName: string;
+  docTitle: string;
+  typeName?: string;
+  days: number;
+}): Promise<SentMail> {
+  const mail = buildAcceptanceReminderMail(opts);
+  return sendMail(mail);
+}
+
 /** Compose l'e-mail d'alerte admin « délai de grâce proche de l'expiration » (pur, testable). */
 export function buildAdminGraceExpiryMail(opts: {
   siteName: string;

@@ -12,6 +12,7 @@ import creditRoutes from './routes/credits.js';
 import userRoutes from './routes/users.js';
 import adminRoutes from './routes/admin.js';
 import { sweepGraceExpirations } from './services/notifications.js';
+import { sweepAcceptanceReminders } from './services/acceptance.js';
 
 seed();
 
@@ -29,6 +30,22 @@ function runGraceSweep() {
 }
 runGraceSweep();
 setInterval(runGraceSweep, GRACE_SWEEP_INTERVAL_MS);
+
+// Balayage des relances du sondage d'acceptation (B4 phase 3) : e-mail unique aux remises
+// sans verdict plus anciennes que `acceptance_reminder_days` jours (0 = désactivé).
+// Au démarrage puis toutes les 30 minutes. Ne lève jamais (fire-and-forget).
+const REMINDER_SWEEP_INTERVAL_MS = 30 * 60 * 1000;
+function runReminderSweep() {
+  sweepAcceptanceReminders()
+    .then((sent) => {
+      if (sent > 0) console.log(`[acceptance] ${sent} relance(s) de sondage envoyée(s).`);
+    })
+    .catch((err) => {
+      console.error('[acceptance] Échec du balayage des relances :', err instanceof Error ? err.message : err);
+    });
+}
+runReminderSweep();
+setInterval(runReminderSweep, REMINDER_SWEEP_INTERVAL_MS);
 
 const app = express();
 app.use(helmet());
