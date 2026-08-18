@@ -54,7 +54,7 @@ Créé automatiquement au premier démarrage (voir `backend/src/data/seed.ts`) :
 ```
 src/
 ├── index.ts            # Point d'entrée : Express, helmet, cors, montage des routes, seed()
-├── config.ts           # Variables d'environnement (PORT, DB_PATH, JWT_SECRET, ADMIN_*…)
+├── config.ts           # Variables d'environnement (dotenv charge `backend/.env`, PORT, DB_PATH, JWT_SECRET, ADMIN_*…) + assertSafeConfig() (validation en production : JWT_SECRET de dev ou PORT invalide → exit 1)
 ├── db.ts               # Connexion better-sqlite3 (WAL, foreign_keys ON) + schéma DDL + migrations légères
 ├── types.ts            # Types partagés (User, Document, Agent, Provider, DocumentType, Settings…)
 ├── data/

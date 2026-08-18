@@ -1,7 +1,7 @@
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
-import { config } from './config.js';
+import { config, assertSafeConfig } from './config.js';
 import { seed } from './data/seed.js';
 import { db } from './db.js';
 
@@ -13,6 +13,10 @@ import userRoutes from './routes/users.js';
 import adminRoutes from './routes/admin.js';
 import { sweepGraceExpirations } from './services/notifications.js';
 import { sweepAcceptanceReminders } from './services/acceptance.js';
+
+// Validation de la configuration (secrets) avant tout effet de bord :
+// en production, JWT_SECRET de développement ou PORT invalide → exit 1.
+assertSafeConfig();
 
 seed();
 

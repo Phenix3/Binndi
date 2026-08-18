@@ -55,7 +55,9 @@ Contexte : décision produit — mise en production **avant** l'approche C (mult
 
 ### M1 — Secrets, config et validation (backend)
 
-Fichiers : `backend/package.json`, `backend/src/config.ts`, `.env.example` (NOUVEAU), `backend/src/index.ts`
+> **Statut : ✅ implémenté** — `backend/.env.example`, dotenv chargé depuis `backend/.env` (chemin explicite, indépendant du cwd), `config.nodeEnv`, `assertSafeConfig()` appelée avant `seed()` (exit 1 sur JWT_SECRET de dev / PORT invalide, alerte sur CORS « * » et admin de dev).
+
+Fichiers : `backend/package.json`, `backend/src/config.ts`, `backend/.env.example` (NOUVEAU), `backend/src/index.ts`
 
 1. Ajouter **`dotenv`** ; `config.ts` charge `.env` (`import 'dotenv/config'` en premier).
 2. Créer **`.env.example`** documenté : `PORT`, `HOST`, `DB_PATH`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `FRONTEND_ORIGIN`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME`, `NODE_ENV`.
