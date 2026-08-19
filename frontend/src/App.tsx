@@ -26,6 +26,7 @@ import AdminSettings from './pages/admin/AdminSettings';
 import AdminReworkRefusals from './pages/admin/AdminReworkRefusals';
 import AdminDeliveries from './pages/admin/AdminDeliveries';
 import AdminEnrichment from './pages/admin/AdminEnrichment';
+import AdminPayments from './pages/admin/AdminPayments';
 import AdminLayout from './pages/admin/AdminLayout';
 
 function FullScreenLoader() {
@@ -127,6 +128,7 @@ export default function App() {
         <Route path="rework-refusals" element={<AdminReworkRefusals />} />
         <Route path="deliveries" element={<AdminDeliveries />} />
         <Route path="enrichment" element={<AdminEnrichment />} />
+        <Route path="payments" element={<AdminPayments />} />
         <Route path="settings" element={<AdminSettings />} />
       </Route>
 

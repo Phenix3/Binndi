@@ -7,6 +7,7 @@ import { useAuth } from '../lib/store';
 import { useToast } from '../components/ui/Toast';
 import { formatMoney } from '../lib/money';
 import { trDb, trDbBadge, trDbDesc } from '../lib/trDb';
+import PaymentModal from '../components/payment/PaymentModal';
 import type { CreditPackage, Currency } from '../lib/types';
 
 export default function Pricing() {
@@ -17,6 +18,7 @@ export default function Pricing() {
   const [tiers, setTiers] = useState<{ min_credits: number; unit_price: number }[]>([]);
   const [currencyInfo, setCurrencyInfo] = useState<Currency | null>(null);
   const [buyingId, setBuyingId] = useState<number | null>(null);
+  const [selectedPackage, setSelectedPackage] = useState<CreditPackage | null>(null);
 
   useEffect(() => {
     api.get<{ packages: CreditPackage[]; currency: string; currency_info: Currency | null; pricing_tiers: { min_credits: number; unit_price: number }[] }>('/api/pricing')
@@ -32,14 +34,26 @@ export default function Pricing() {
     if (!user) return;
     setBuyingId(pkg.id);
     try {
-      const res = await api.post<{ message: string; reference: string; credits_added: number }>('/api/credits/purchase', { package_id: pkg.id });
+      const res = await api.post<{ message: string; reference: string; credits_added: number; use_payments?: boolean }>('/api/credits/purchase', { package_id: pkg.id });
       push('success', `${res.message} (réf. ${res.reference})`);
       await refreshUser();
     } catch (err) {
-      push('error', (err as Error).message);
+      const error = err as Error & { response?: { data?: { use_payments?: boolean } } };
+      // If live mode, show payment modal
+      if (error.response?.data?.use_payments) {
+        setSelectedPackage(pkg);
+      } else {
+        push('error', error.message);
+      }
     } finally {
       setBuyingId(null);
     }
+  };
+
+  const handlePaymentSuccess = async () => {
+    setSelectedPackage(null);
+    push('success', 'Paiement réussi ! Vos crédits ont été ajoutés.');
+    await refreshUser();
   };
 
   return (
@@ -124,6 +138,16 @@ export default function Pricing() {
           <ArrowRight size={16} />
         </Link>
       </div>
+
+      {/* Payment Modal */}
+      {selectedPackage && (
+        <PaymentModal
+          pkg={selectedPackage}
+          currencyInfo={currencyInfo}
+          onClose={() => setSelectedPackage(null)}
+          onSuccess={handlePaymentSuccess}
+        />
+      )}
     </div>
   );
 }

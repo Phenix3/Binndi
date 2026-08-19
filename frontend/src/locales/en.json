@@ -21,6 +21,7 @@
     "prefilled": "Pre-filled",
     "select": "— Select —",
     "error": "Error",
+    "filter": "Filter",
     "anonymous": "Anonymous"
   },
   "nav": {
@@ -440,6 +441,7 @@
       "packages": "Credit packs",
       "currencies": "Currencies",
       "settings": "Settings",
+      "payments": "Payments",
       "administration": "Administration"
     },
     "reworkRefusals": {
@@ -558,6 +560,7 @@
       "genDocs": "Generated documents",
       "creditsSpent": "Credits spent",
       "revenue": "Revenue (simulation)",
+      "paymentsCollected": "Collected (30 d)",
       "configureProviderTitle": "Configure an AI provider",
       "configureProviderText": "Enter an API key (OpenAI-compatible or Anthropic) to enable generation.",
       "configure": "Configure",
@@ -864,6 +867,24 @@
       "defaultReviewer": "Proofreader agent",
       "saveSettings": "Save settings",
       "saved": "Settings saved"
+    },
+    "payments": {
+      "title": "Payments",
+      "subtitle": "Mobile Money payment history via K-PAY.",
+      "totalCollected": "Total collected",
+      "successRate": "Success rate",
+      "totalOrders": "Total orders",
+      "pendingOrders": "Pending",
+      "thId": "ID",
+      "thUser": "User",
+      "thPackage": "Package",
+      "thAmount": "Amount",
+      "thStatus": "Status",
+      "thDate": "Date",
+      "empty": "No payments yet.",
+      "byCountry": "By country",
+      "orders": "order(s)",
+      "showing": "{{count}} of {{total}} order(s)"
     }
   }
 }

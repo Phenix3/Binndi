@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { Users, FileText, Coins, Cable, Loader2, ArrowRight, ShieldCheck, Globe2 } from 'lucide-react';
+import { Users, FileText, Coins, Cable, Loader2, ArrowRight, ShieldCheck, Globe2, CreditCard } from 'lucide-react';
 import { api } from '../../lib/api';
 import { formatMoney } from '../../lib/money';
 import { trDb, trDbStatus } from '../../lib/trDb';
@@ -23,6 +23,13 @@ interface Overview {
   format_coverage: { variants: number; countries_covered: number };
   conformity_pass_rate: { scored: number; passed: number; rate: number };
   conformity_by_type: { type_name: string; scored: number; passed: number }[];
+  payments: {
+    totalOrders: number;
+    successfulOrders: number;
+    pendingOrders: number;
+    collected: number;
+    successRate: number;
+  };
 }
 
 const statusMap: Record<string, string> = {
@@ -117,8 +124,9 @@ export default function AdminOverview() {
         {[
           { label: t('admin.overview.formatCoverage'), value: `${data.format_coverage.countries_covered} ${t('admin.overview.countriesShort')} · ${data.format_coverage.variants}`, icon: Globe2 },
           { label: t('admin.overview.conformityPassRate'), value: `${data.conformity_pass_rate.rate}%`, icon: ShieldCheck },
-          { label: t('admin.overview.genDocs'), value: data.stats.generated, icon: FileText },
-        ].map((s) => (
+      { label: t('admin.overview.genDocs'), value: data.stats.generated, icon: FileText },
+      { label: t('admin.overview.paymentsCollected'), value: formatMoney(data.payments.collected, currencyInfo), icon: CreditCard },
+    ].map((s) => (
           <div key={s.label} className="card flex items-center gap-4 p-5">
             <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-forest-100 text-forest-700">
               <s.icon size={20} />

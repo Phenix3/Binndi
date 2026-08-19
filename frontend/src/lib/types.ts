@@ -353,3 +353,53 @@ export interface VariantEnrichmentGroup {
   candidates: VariantCandidate[];
   samples: EnrichmentSample[];
 }
+
+// ---------- Paiements (Approche A - K-PAY) ----------
+
+export type PaymentStatusType = 'pending' | 'processing' | 'succeeded' | 'failed' | 'cancelled';
+
+export interface PaymentInitiateResponse {
+  orderId: number;
+  kpayRefId: string;
+  status: 'pending' | 'redirect';
+  paymentUrl?: string;
+  amount: number;
+  currency: string;
+}
+
+export interface PaymentStatus {
+  orderId: number;
+  status: PaymentStatusType;
+  kpayRefId: string;
+  amount: number;
+  currency: string;
+  paidAt?: string;
+}
+
+export interface PaymentOrder {
+  id: number;
+  user_id: number;
+  package_id: number;
+  kpay_payment_id: string | null;
+  amount: number;
+  currency: string;
+  phone_number: string | null;
+  status: PaymentStatusType;
+  created_at: string;
+  paid_at: string | null;
+  user_email?: string;
+  user_name?: string;
+  package_name?: string;
+  package_credits?: number;
+}
+
+export interface PaymentStats {
+  totalCollected: number;
+  successRate: number;
+  totalOrders: number;
+  successfulOrders: number;
+  pendingOrders: number;
+  failedOrders: number;
+  byCountry: Record<string, { count: number; total: number }>;
+  byProvider: Record<string, { count: number; total: number }>;
+}

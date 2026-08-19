@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Save, Loader2, Coins, Cable, Bot, ShieldAlert, Mail, MailCheck } from 'lucide-react';
+import { Save, Loader2, Coins, Cable, Bot, ShieldAlert, Mail, MailCheck, CreditCard, Smartphone } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useAuth } from '../../lib/store';
 import { useToast } from '../../components/ui/Toast';
@@ -44,7 +44,23 @@ export default function AdminSettings() {
     default_provider_id: '',
     default_writer_agent_id: '',
     default_reviewer_agent_id: '',
+    // K-PAY settings
+    payment_mode: 'sandbox' as 'sandbox' | 'live',
+    kpay_enabled: false,
+    kpay_api_key: '',
+    kpay_username: '',
+    kpay_password: '',
+    kpay_retailer_id: '',
+    kpay_webhook_secret: '',
+    kpay_default_provider: 'auto',
   });
+  const [kpaySettings, setKpaySettings] = useState<{
+    hasApiKey: boolean;
+    hasUsername: boolean;
+    hasPassword: boolean;
+    hasRetailerId: boolean;
+    hasWebhookSecret: boolean;
+  } | null>(null);
   const [tiers, setTiers] = useState<{ min_credits: number; unit_price: number }[]>([]);
 
   useEffect(() => {
@@ -76,11 +92,29 @@ export default function AdminSettings() {
           default_provider_id: settings.default_provider_id ? String(settings.default_provider_id) : '',
           default_writer_agent_id: settings.default_writer_agent_id ? String(settings.default_writer_agent_id) : '',
           default_reviewer_agent_id: settings.default_reviewer_agent_id ? String(settings.default_reviewer_agent_id) : '',
+          // K-PAY settings
+          payment_mode: (settings as unknown as Record<string, unknown>).payment_mode as 'sandbox' | 'live' || 'sandbox',
+          kpay_enabled: (settings as unknown as Record<string, unknown>).kpay_enabled === '1',
+          kpay_api_key: '', // Write-only
+          kpay_username: '', // Write-only
+          kpay_password: '', // Write-only
+          kpay_retailer_id: '', // Write-only
+          kpay_webhook_secret: '', // Write-only
+          kpay_default_provider: (settings as unknown as Record<string, unknown>).kpay_default_provider as string || 'auto',
         });
         setTiers(settings.pricing_tiers);
         setCurrencies(s.currencies);
         setProviders(p.providers);
         setAgents(a.agents);
+      })
+      // Load K-PAY settings
+      .then(async () => {
+        try {
+          const kpay = await api.get<{ hasApiKey: boolean; hasUsername: boolean; hasPassword: boolean; hasRetailerId: boolean; hasWebhookSecret: boolean }>('/api/admin/payments/kpay-settings');
+          setKpaySettings(kpay);
+        } catch {
+          // K-PAY not configured yet
+        }
       })
       .finally(() => setLoading(false));
   }, []);
@@ -127,6 +161,15 @@ export default function AdminSettings() {
         default_writer_agent_id: form.default_writer_agent_id ? Number(form.default_writer_agent_id) : null,
         default_reviewer_agent_id: form.default_reviewer_agent_id ? Number(form.default_reviewer_agent_id) : null,
         pricing_tiers: tiers,
+        // K-PAY settings
+        payment_mode: form.payment_mode,
+        kpay_enabled: form.kpay_enabled,
+        kpay_api_key: form.kpay_api_key || undefined, // Don't send empty
+        kpay_username: form.kpay_username || undefined,
+        kpay_password: form.kpay_password || undefined,
+        kpay_retailer_id: form.kpay_retailer_id || undefined,
+        kpay_webhook_secret: form.kpay_webhook_secret || undefined,
+        kpay_default_provider: form.kpay_default_provider,
       });
       push('success', t('admin.settings.saved'));
       refreshUser();
@@ -341,6 +384,133 @@ export default function AdminSettings() {
               <Mail size={14} /> {t('admin.settings.mailTest')}
             </Button>
           </div>
+        </section>
+
+        <section className="card p-6">
+          <h2 className="font-display text-lg font-semibold text-forest-900 flex items-center gap-2">
+            <CreditCard size={20} className="text-forest-600" />
+            Paiement (K-PAY)
+          </h2>
+          <p className="mt-1 text-sm text-ink/50">Configuration du provider de paiement Mobile Money.</p>
+          
+          <div className="mt-4 space-y-4">
+            {/* Enable/Disable */}
+            <label className="flex items-center gap-2.5 text-sm font-medium text-ink">
+              <input
+                type="checkbox"
+                checked={form.kpay_enabled}
+                onChange={(e) => setForm((f) => ({ ...f, kpay_enabled: e.target.checked }))}
+                className="h-4 w-4 rounded border-ink/20 accent-forest-700"
+              />
+              Activer le paiement K-PAY
+            </label>
+
+            {/* Mode */}
+            <div className="max-w-sm">
+              <label className="label flex items-center gap-1.5"><Smartphone size={14} /> Mode</label>
+              <select
+                className="input"
+                value={form.payment_mode}
+                onChange={(e) => setForm((f) => ({ ...f, payment_mode: e.target.value as 'sandbox' | 'live' }))}
+              >
+                <option value="sandbox">Sandbox (simulation)</option>
+                <option value="live">Live (paiement réel)</option>
+              </select>
+              <p className="mt-1.5 text-xs text-ink/45">
+                {form.payment_mode === 'sandbox' ? 'Mode test : aucun vrai paiement.' : 'Mode production : paiements réels via K-PAY.'}
+              </p>
+            </div>
+
+            {/* API Credentials */}
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className="label">Clé API K-PAY</label>
+                <input
+                  className="input"
+                  type="password"
+                  autoComplete="off"
+                  placeholder={kpaySettings?.hasApiKey ? '••••••••' : 'kp_live_...'}
+                  value={form.kpay_api_key}
+                  onChange={(e) => setForm((f) => ({ ...f, kpay_api_key: e.target.value }))}
+                />
+                {kpaySettings?.hasApiKey && !form.kpay_api_key && (
+                  <p className="mt-1 text-xs text-green-600">✓ Configuré</p>
+                )}
+              </div>
+              <div>
+                <label className="label">Identifiant K-PAY</label>
+                <input
+                  className="input"
+                  type="password"
+                  autoComplete="off"
+                  placeholder={kpaySettings?.hasUsername ? '••••••••' : 'Votre identifiant'}
+                  value={form.kpay_username}
+                  onChange={(e) => setForm((f) => ({ ...f, kpay_username: e.target.value }))}
+                />
+              </div>
+              <div>
+                <label className="label">Mot de passe K-PAY</label>
+                <input
+                  className="input"
+                  type="password"
+                  autoComplete="new-password"
+                  placeholder={kpaySettings?.hasPassword ? '••••••••' : 'Votre mot de passe'}
+                  value={form.kpay_password}
+                  onChange={(e) => setForm((f) => ({ ...f, kpay_password: e.target.value }))}
+                />
+              </div>
+              <div>
+                <label className="label">ID Revendeur (Retailer ID)</label>
+                <input
+                  className="input"
+                  autoComplete="off"
+                  placeholder={kpaySettings?.hasRetailerId ? '••••••••' : 'Votre retailer ID'}
+                  value={form.kpay_retailer_id}
+                  onChange={(e) => setForm((f) => ({ ...f, kpay_retailer_id: e.target.value }))}
+                />
+              </div>
+            </div>
+
+            {/* Webhook Secret */}
+            <div className="max-w-sm">
+              <label className="label">Secret Webhook (optionnel)</label>
+              <input
+                className="input"
+                type="password"
+                autoComplete="new-password"
+                placeholder={kpaySettings?.hasWebhookSecret ? '••••••••' : 'Pour vérifier les webhooks'}
+                value={form.kpay_webhook_secret}
+                onChange={(e) => setForm((f) => ({ ...f, kpay_webhook_secret: e.target.value }))}
+              />
+              <p className="mt-1 text-xs text-ink/45">
+                Utilisé pour vérifier la signature HMAC-SHA256 des webhooks K-PAY.
+              </p>
+            </div>
+
+            {/* Default Provider */}
+            <div className="max-w-sm">
+              <label className="label">Provider par défaut</label>
+              <select
+                className="input"
+                value={form.kpay_default_provider}
+                onChange={(e) => setForm((f) => ({ ...f, kpay_default_provider: e.target.value }))}
+              >
+                <option value="auto">Automatique (selon pays)</option>
+                <option value="orange_cmr">Orange Money (Cameroun)</option>
+                <option value="mtn_cmr">MTN MoMo (Cameroun)</option>
+                <option value="orange_civ">Orange Money (Côte d'Ivoire)</option>
+                <option value="mtn_civ">MTN MoMo (Côte d'Ivoire)</option>
+                <option value="orange_sen">Orange Money (Sénégal)</option>
+                <option value="airtel_ke">Airtel (Kenya)</option>
+                <option value="mtn_rwa">MTN MoMo (Rwanda)</option>
+                <option value="mtn_uga">MTN MoMo (Ouganda)</option>
+              </select>
+            </div>
+          </div>
+
+          <p className="mt-4 text-xs text-ink/45">
+            Documentation : <a href="https://developers.kpay.africa" target="_blank" rel="noopener noreferrer" className="text-forest-600 hover:underline">developers.kpay.africa</a>
+          </p>
         </section>
 
         <section className="card p-6">
