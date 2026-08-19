@@ -3,12 +3,24 @@ import { z } from 'zod';
 import { db } from '../db.js';
 import { requireAuth } from '../middleware/auth.js';
 import { creditUser, listTransactions, getBalance } from '../services/credits.js';
+import { getSetting } from '../services/settings.js';
 
 const router = Router();
 
-// Simulation de paiement : achat d'un pack de crédits
+// Simulation de paiement : achat d'un pack de crédits (sandbox uniquement)
+// En mode live, rediriger vers /api/payments/initiate
 router.post('/purchase', requireAuth, (req: Request, res: Response) => {
   const { userId } = req as Request & { userId: number };
+
+  // En mode live, le paiement doit passer par /api/payments/initiate
+  const paymentMode = getSetting('payment_mode');
+  if (paymentMode === 'live') {
+    return res.status(400).json({ 
+      error: 'Utilisez /api/payments/initiate pour les paiements réels.',
+      use_payments: true 
+    });
+  }
+
   const parsed = z.object({ package_id: z.number().int().positive() }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Package invalide' });
 
