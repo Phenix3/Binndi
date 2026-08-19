@@ -135,3 +135,20 @@ La couche d'acceptation : base de **formats institutionnels par pays** (gabarits
 - **Provider** : K-PAY (`https://pay.esicia.com/`) — Base URL, auth Basic + Kpay-Key, webhooks signés.
 - **Couverture** : 12 pays (Bénin, Cameroun, Côte d'Ivoire, Congo, Congo-Brazzaville, Gabon, Kenya, Rwanda, Sénégal, Sierra Leone, Ouganda, Zambie), 23 opérateurs.
 - **Prochaine étape** : configurer les clés K-PAY en sandbox, tester end-to-end, puis go live.
+
+## 10. Sécurité & Confidentialité (transversal)
+
+- **Spec** : `docs/superpower/specs/SPEC-securite-confidentialite.md` (49 contrôles, 6 critiques).
+- **Plan** : `docs/superpower/plans/PLAN-securite-confidentialite.md` (3 phases, milestones M0→M6, 11 tests).
+- **Statut : PLAN RÉDIGÉ — PAS ENCORE IMPLÉMENTÉ** (branche `feature/securite-rgpd` à créer).
+- **Phase 1 — Critiques** (avant MVP public, 2-3 jours) :
+  - M1 : Rate limiting global (`express-rate-limit`) — login 5/15min, register 3/60min, global 100/15min.
+  - M2 : Chiffrement des clés sensibles en DB (`services/crypto.ts`, AES-256-GCM) — `providers.api_key`, `settings.smtp_pass`, `settings.kpay_password`, `settings.kpay_webhook_secret`.
+  - M3 : Endpoints RGPD — `DELETE /api/user/account` (suppression complète) + `GET /api/user/export` (export JSON).
+  - M4 : Atomicité débit crédits — `debitUserAtomic()` fusionne check + debit dans une seule transaction SQLite.
+  - M5 : Script `verifySecurity.ts` (11/11).
+  - M6 : Documentation AGENT.md + ROADMAP.md.
+- **Phase 2 — Pré-production** (1 semaine) : JWT → cookie HttpOnly, audit logging (`audit_logs`), timeout appels IA, rétention données, documentation DPA.
+- **Phase 3 — Hardening** (2 semaines) : SQLCipher ou chiffrement disque, structured logging (pino), pentest externe.
+- **Décisions clés** : chiffrement applicatif AES-256-GCM (pas KMS externe), hard delete RGPD (pas soft delete), backward-compatible (pas de migration destructrice).
+- **Tests** : `verifySecurity.ts` — crypto, debitAtomic, chiffrement, RGPD, audit logging (11 cas, sans IA).
