@@ -120,3 +120,18 @@ La couche d'acceptation : base de **formats institutionnels par pays** (gabarits
 - **Statut B4 phase 3 (relance du sondage) : IMPLÉMENTÉ** (spec/plan `docs/superpower/specs|plans/approche-b4-relance-sondage.md`) — balayage périodique (démarrage + 30 min, pattern `sweepGraceExpirations`) qui envoie **un** e-mail unique aux remises sans verdict plus anciennes que `acceptance_reminder_days` jours (réglage admin, défaut 7, 0 = désactivé) : éligibilité verrouillée (`pendingAcceptanceReminders` : statut `delivered`/`renewed`, sans verdict, jamais relancée), marqueur `deliveries.reminded_at` posé uniquement après envoi réussi (un échec SMTP reste éligible), builder pur `buildAcceptanceReminderMail` (testé via `sender` injectable). UI : réglage dans AdminSettings. Suite de tests `verifyReminder.ts` (28/28).
 - **Phase 2 restante** : B3/R5 (dossiers/bundles, composition de dossiers) reste déferré. Phase 3 restante : taux d'acceptation public (Landing/Pricing).
 - **Mise en production (MVP) : PLAN RÉDIGÉ — M1 (secrets/dotenv/validation) IMPLÉMENTÉ** (`docs/superpower/plans/PLAN-mise-en-production.md`) — décision : SQLite conservé pour le lancement (VPS/PaaS à disque), migration Postgres déclenchée par l'approche C ; milestones M0→M6 (git/CI, secrets + `.env.example` + `dotenv` + validation au boot, service manager + TLS, frontend même origine Nginx/Caddy, SMTP réel + flux B4, backups SQLite + monitoring, rate limiting + checklist post-deploy), scénario 2 documenté (serverless → Postgres, coût du refactor async), hors périmètre : paiement réel (approche A).
+
+## 9. Avancement (approche A — paiement réel K-PAY)
+
+- **Spec** : `docs/superpower/specs/SPEC-approche-a-paiement-kpay.md`.
+- **Plan** : `docs/superpower/plans/PLAN-approche-a-paiement-kpay.md` (milestones M0→M6, 32 tests, décisions D1-D8).
+- **Statut : IMPLÉMENTÉ** (branche `feature/approche-a-kpay`) :
+  - **M1** : Table `payment_orders` + settings K-PAY (`db.ts`, `seed.ts`), service `services/payment.ts` (initiatePayment, handleKpayWebhook, getPaymentStatus, verifyKpaySignature, resolveProvider, maskPhone, expirePendingPayments, listPaymentOrders, getPaymentStats).
+  - **M2** : Tests `scripts/verifyPayment.ts` (32/32) — resolveProvider (6 cas), verifySignature (3 cas), maskPhone (3 cas), getPaymentMethod (3 cas), getPaymentStatus (2 cas), handleKpayWebhook succeeded (7 assertions), handleKpayWebhook failed (3 assertions), generateRefId (2 cas).
+  - **M3** : Routes `routes/payments.ts` (initiate, status, webhook, check, list, admin stats), intégration `routes/credits.ts` (mode dual sandbox/live), sweep `expirePendingPayments` dans `index.ts` (5 min).
+  - **M4** : Frontend `components/payment/PaymentModal.tsx` (sélection provider, saisie téléphone, détection pays), `PaymentWaiting.tsx` (polling 3s, timeout 5 min), intégration `Pricing.tsx`.
+  - **M5** : Settings admin K-PAY dans `AdminSettings.tsx` (toggle enabled, mode sandbox/live, clés API masquées, provider par défaut, lien doc).
+  - **M6** : Documentation `AGENT.md` (section Paiement K-PAY), `ROADMAP.md` (cette section).
+- **Provider** : K-PAY (`https://pay.esicia.com/`) — Base URL, auth Basic + Kpay-Key, webhooks signés.
+- **Couverture** : 12 pays (Bénin, Cameroun, Côte d'Ivoire, Congo, Congo-Brazzaville, Gabon, Kenya, Rwanda, Sénégal, Sierra Leone, Ouganda, Zambie), 23 opérateurs.
+- **Prochaine étape** : configurer les clés K-PAY en sandbox, tester end-to-end, puis go live.

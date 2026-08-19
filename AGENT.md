@@ -198,6 +198,19 @@ Ne jamais écrire dans `doc_format_variants` depuis un flux automatique : toute 
 
 Formats : `markdown`, `html` (convertisseur maison), `docx` (lib `docx`), `pdf` (lib `pdfkit`, avec en-tête/pied de page). Le routeur `GET /api/documents/:id/export?format=...` fixe `Content-Disposition: attachment`.
 
+### Paiement réel — K-PAY (`services/payment.ts`)
+
+**Approche A** : paiements réels via **K-PAY**, un agrégateur pan-africain couvrant 12 pays et 23 opérateurs Mobile Money (Orange, MTN, Airtel, M-Pesa) + cartes Visa/Mastercard.
+
+- **Table** : `payment_orders` (id, user_id, package_id, kpay_payment_id, kpay_tid, amount, currency, phone_number, status, webhook_received_at, webhook_payload, metadata, created_at, paid_at).
+- **Service** : `services/payment.ts` — `initiatePayment()` (crée une ordre + appelle K-PAY API), `handleKpayWebhook()` (vérifie signature HMAC-SHA256, idempotence, transaction atomique crédit+update), `getPaymentStatus()`, `expirePendingPayments()` (sweep 15 min).
+- **Routes** : `routes/payments.ts` — `POST /api/payments/initiate`, `GET /api/payments/:id/status`, `POST /api/payments/webhook/kpay` (webhook), `GET /api/payments` (historique), `GET /api/admin/payments`, `GET /api/admin/payments/stats`.
+- **Mode dual** : `payment_mode` (sandbox/live) — en sandbox, `POST /api/credits/purchase` fonctionne comme simulation ; en live, il retourne `400` avec `use_payments: true` pour rediriger vers `/api/payments/initiate`.
+- **Sécurité** : webhooks signés (HMAC-SHA256), idempotence (ignorer doublons), rate limiting (5/min/user sur initiate), audit trail (webhook_payload stocké).
+- **Admin** : settings `kpay_enabled`, `payment_mode`, `kpay_api_key`, `kpay_username`, `kpay_password`, `kpay_retailer_id`, `kpay_webhook_secret`, `kpay_default_provider` — configurables dans AdminSettings.
+- **Frontend** : `PaymentModal` (sélection provider, saisie téléphone), `PaymentWaiting` (polling 3s, timeout 5 min), intégration dans `Pricing.tsx`.
+- **Vérifications** : `npx tsx scripts/verifyPayment.ts` (32 cas, sans clé K-PAY).
+
 ## Structure du frontend (`frontend/src/`)
 
 ```
