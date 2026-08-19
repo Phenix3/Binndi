@@ -4,6 +4,8 @@ import { config } from '../config.js';
 import { db } from '../db.js';
 import type { AuthenticatedRequest } from '../types.js';
 
+export const COOKIE_NAME = 'afrodocs_token';
+
 export interface AuthPayload {
   userId: number;
   role: 'admin' | 'user';
@@ -13,10 +15,19 @@ export function signToken(payload: AuthPayload): string {
   return jwt.sign(payload, config.jwtSecret, { expiresIn: config.jwtExpiresIn as jwt.SignOptions['expiresIn'] });
 }
 
-function verify(req: Request): AuthPayload | null {
+function extractToken(req: Request): string | null {
+  // Cookie d'abord (HttpOnly, setté par le backend lors du login/register)
+  const cookieToken = (req as unknown as { cookies?: Record<string, string> }).cookies?.afrodocs_token;
+  if (cookieToken) return cookieToken;
+  // Fallback Authorization header (pour API mobile et backward-compat 30j)
   const header = req.headers.authorization;
-  if (!header?.startsWith('Bearer ')) return null;
-  const token = header.slice(7);
+  if (header?.startsWith('Bearer ')) return header.slice(7);
+  return null;
+}
+
+function verify(req: Request): AuthPayload | null {
+  const token = extractToken(req);
+  if (!token) return null;
   try {
     const decoded = jwt.verify(token, config.jwtSecret) as AuthPayload;
     if (!decoded.userId) return null;

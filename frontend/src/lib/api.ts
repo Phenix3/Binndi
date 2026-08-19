@@ -1,5 +1,10 @@
 const TOKEN_KEY = 'afrodocs_token';
 
+/**
+ * Récupération du token (backward-compat 30j).
+ * Pendant la migration, le token peut venir du localStorage (anciennes sessions)
+ * ou du cookie HttpOnly (nouvelles sessions — le cookie est géré par le navigateur).
+ */
 export function getToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
 }
@@ -22,10 +27,12 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     'Content-Type': 'application/json',
     ...(options.headers as Record<string, string>),
   };
+  // backward-compat 30j : envoyer le token du localStorage en header Authorization
+  // si présent. Les nouvelles sessions utilisent le cookie HttpOnly (credentials: 'include').
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
 
-  const res = await fetch(path, { ...options, headers });
+  const res = await fetch(path, { ...options, headers, credentials: 'include' });
 
   if (res.status === 401) {
     setToken(null);
@@ -53,8 +60,7 @@ export const api = {
 };
 
 export function downloadFile(path: string, fallbackName: string) {
-  const token = getToken();
-  fetch(path, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
+  fetch(path, { credentials: 'include' })
     .then((res) => {
       if (!res.ok) throw new Error('Échec du téléchargement');
       const disposition = res.headers.get('Content-Disposition') || '';

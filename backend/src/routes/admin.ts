@@ -14,6 +14,7 @@ import { listNotifications, unreadNotificationsCount, markNotificationRead, mark
 import { INSTITUTION_KINDS, normalizeFormatVariant } from '../services/conformity.js';
 import { listPaymentOrders, getPaymentStats, getKpaySettings, expirePendingPayments } from '../services/payment.js';
 import { encrypt, decrypt } from '../services/crypto.js';
+import { logAudit, extractIp } from '../services/audit.js';
 import type { FieldConfig, Agent, Currency, InstitutionKind } from '../types.js';
 
 const router = Router();
@@ -477,6 +478,13 @@ router.patch('/settings', (req: Request, res: Response) => {
   if (s.kpay_retailer_id !== undefined && s.kpay_retailer_id !== '') setSetting('kpay_retailer_id', s.kpay_retailer_id);
   if (s.kpay_webhook_secret !== undefined && s.kpay_webhook_secret !== '') setSetting('kpay_webhook_secret', s.kpay_webhook_secret);
   if (s.kpay_default_provider !== undefined) setSetting('kpay_default_provider', s.kpay_default_provider);
+
+  // Audit logging (Phase 2) : trace de la mise à jour des réglages.
+  const adminId = (req as Request & { userId: number }).userId;
+  const changedKeys = Object.keys(s).filter((k) => (s as Record<string, unknown>)[k] !== undefined);
+  logAudit({ userId: adminId, action: 'settings.update', targetType: 'settings', targetId: null,
+    details: { keys: changedKeys }, ipAddress: extractIp(req) });
+
   res.json({ settings: getSettings() });
 });
 

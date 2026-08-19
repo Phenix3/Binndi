@@ -64,7 +64,7 @@ src/
 │   ├── seedAgents.ts   # 4 agents préchargés (rédacteur, correcteur, adaptateur régional, rédacteur juridique)
 │   └── seedDocumentTypes.ts  # Types de documents préchargés (champs, prompts, agents liés)
 ├── middleware/
-│   └── auth.ts         # signToken, requireAuth, requireAdmin, optionalAuth, getAuth (JWT Bearer)
+│   └── auth.ts         # signToken, requireAuth, requireAdmin, optionalAuth, getAuth (JWT Bearer + cookie HttpOnly)
 ├── routes/
 │   ├── auth.ts         # register, login, me, profile (GET/PUT), config public
 │   ├── catalog.ts      # regions, countries, document-types (publics), agents, packages, pricing, dashboard
@@ -73,11 +73,14 @@ src/
 │   ├── users.ts        # Admin : CRUD utilisateurs (sous /api/admin/users)
 │   └── admin.ts        # Admin : document-types, agents, providers, packages, currencies, settings, overview
 └── services/
-    ├── ai.ts           # Client OpenAI-compatible + Anthropic, generateText, AiError, listAvailableModels
+    ├── ai.ts           # Client OpenAI-compatible + Anthropic, generateText (timeout 60s AbortController), AiError, listAvailableModels
+    ├── audit.ts        # logAudit, extractIp (audit logging structuré, fail-open)
     ├── generator.ts    # Pipeline d'agents (writer → localizer → reviewer), renderTemplate, extractTitle
-    ├── credits.ts      # getBalance, creditUser, debitUser, refundUser, hasSufficientCredits
+    ├── credits.ts      # getBalance, creditUser, debitUser, debitUserAtomic, refundUser, hasSufficientCredits
     ├── export.ts       # toMarkdown, toHtml, toDocxBuffer (docx), toPdfBuffer (pdfkit)
+    ├── logger.ts       # Logger structuré pino (JSON en prod, pino-pretty en dev), createChildLogger
     ├── profile.ts      # Profil utilisateur réutilisable (champs personnels pré-remplis)
+    ├── retention.ts    # runRetentionSweep (purge audit_logs > 1 an, webhook_payloads > 90j, paiements échoués > 30j)
     └── settings.ts     # getSetting/setSetting (table key/value), getSettings, devises, tarification par paliers
 ```
 
@@ -243,6 +246,17 @@ Droits fondamentaux des utilisateurs (RGPD art. 17 et 20) :
 
 - Vérifications : `npx tsx scripts/verifySecurity.ts` (20 cas : crypto, debitAtomic, chiffrement settings, RGPD).
 
+### Structured logging (`services/logger.ts`)
+
+Logger structuré **pino** (Phase 3 sécurité) — remplace tous les `console.log/error/warn` du backend :
+
+- **Format** : JSON sur stdout en production (shipable vers Grafana, Datadog, Sentry), `pino-pretty` coloré en développement.
+- **Niveaux** : trace < debug < info < warn < error < fatal. Configurable via `LOG_LEVEL` (défaut: `info` en prod, `debug` en dev).
+- **Child loggers** : `createChildLogger(module)` crée un sous-logger avec un préfixe de contexte (ex: `payment`, `acceptance`, `sanctions`). Chaque module importe et utilise son propre child logger.
+- **Convention** : `log.info({ key: value }, 'Message.');` — les données structurées en premier argument, le message lisible en second.
+- **Exception** : `config.ts` utilise `console` directement (chargé avant logger.ts, pas de dépendance circulaire).
+- **Pentest** : checklist complète dans `docs/PENTEST-checklist.md` (45 contrôles ✅, 10 ⚠️ de déploiement).
+
 ## Structure du frontend (`frontend/src/`)
 
 ```
@@ -311,7 +325,7 @@ Les **clés API des fournisseurs IA** ne se configurent PAS par variables d'envi
 - **Le seed s'exécute à chaque démarrage** : ne pas le rendre destructif ; les blocs sont gardés par des comptages de lignes.
 - **Coût en crédits** : toute génération **et toute modification** (`rework`) débite `document_types.credits_cost` et rembourse automatiquement en cas d'échec (ou de refus hors périmètre pour le rework) — ne pas casser cette invariante.
 - **Harness de modification verrouillé** : le prompt et les contrôles de `services/rework.ts` ne doivent jamais devenir configurables (voir section dédiée).
-- **Sécurité** : mots de passe bcrypt (10 rounds), JWT, rôles, `is_active` vérifié à chaque requête authentifiée, rendu Markdown sécurisé (pas d'HTML brut), clés API jamais renvoyées.
+- **Sécurité** : mots de passe bcrypt (10 rounds), JWT, rôles, `is_active` vérifié à chaque requête authentifiée, rendu Markdown sécurisé (pas d'HTML brut), clés API jamais renvoyées, cookie HttpOnly (Phase 2), audit logging structuré (Phase 2), timeout IA 60s (Phase 2), rétention données (Phase 2), structured logging pino (Phase 3), pentest checklist (Phase 3).
 - **La devise** : le réglage `currency` doit référencer un code existant dans `currencies` (sinon migration forcée vers `XOF` au seed).
 
 ## Tâches courantes

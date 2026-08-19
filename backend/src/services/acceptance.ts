@@ -4,6 +4,9 @@ import { REJECTION_REASONS } from '../types.js';
 import { getCountry } from '../data/countries.js';
 import { getSetting } from './settings.js';
 import { buildAcceptanceReminderMail, sendMail } from './mailer.js';
+import { createChildLogger } from './logger.js';
+
+const log = createChildLogger('acceptance');
 
 /**
  * Boucle d'acceptation (B4) — VERROUILLÉE (même philosophie que le harness).
@@ -60,7 +63,7 @@ export function createDelivery(docId: number): void {
   try {
     const doc = loadDocRow(docId);
     if (!doc) {
-      console.log(`[acceptance] delivery-skipped doc=${docId} : document introuvable`);
+      log.debug({ docId }, 'delivery-skipped : document introuvable.');
       return;
     }
     db.prepare(
@@ -68,7 +71,7 @@ export function createDelivery(docId: number): void {
     ).run(docId, doc.user_id, doc.format_variant_id ?? null);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    console.log(`[acceptance] delivery-failed doc=${docId} : ${message.slice(0, 200)}`);
+    log.error({ docId, err: message.slice(0, 200) }, 'delivery-failed.');
   }
 }
 
@@ -304,7 +307,7 @@ export async function sweepAcceptanceReminders(daysOverride?: number, sender?: (
       sent += 1;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      console.log(`[acceptance] reminder-failed delivery=${p.delivery_id} : ${message.slice(0, 200)}`);
+      log.warn({ deliveryId: p.delivery_id, err: message.slice(0, 200) }, 'reminder-failed.');
     }
   }
   return sent;

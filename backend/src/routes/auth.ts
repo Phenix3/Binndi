@@ -2,7 +2,7 @@ import { Router, type Request, type Response } from 'express';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { db } from '../db.js';
-import { signToken, requireAuth, optionalAuth } from '../middleware/auth.js';
+import { signToken, requireAuth, optionalAuth, COOKIE_NAME } from '../middleware/auth.js';
 import { getSetting, getSettings } from '../services/settings.js';
 import { creditUser } from '../services/credits.js';
 import { getUserProfile, saveUserProfile, PROFILE_FIELDS } from '../services/profile.js';
@@ -15,6 +15,18 @@ const registerSchema = z.object({
   name: z.string().min(2, 'Le nom doit contenir au moins 2 caractères').max(120),
   password: z.string().min(8, 'Le mot de passe doit contenir au moins 8 caractères').max(128),
 });
+
+const COOKIE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 jours
+
+function setTokenCookie(res: Response, token: string): void {
+  res.cookie(COOKIE_NAME, token, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'strict',
+    maxAge: COOKIE_MAX_AGE_MS,
+    path: '/',
+  });
+}
 
 router.post('/register', (req: Request, res: Response) => {
   const parsed = registerSchema.safeParse(req.body);
@@ -44,6 +56,7 @@ router.post('/register', (req: Request, res: Response) => {
   })();
 
   const token = signToken({ userId: info, role: 'user' });
+  setTokenCookie(res, token);
   const user = db.prepare('SELECT id, email, name, role, credits, is_active, created_at, profile FROM users WHERE id = ?').get(info) as User;
   return res.status(201).json({ token, user: safe(user) });
 });
@@ -61,6 +74,7 @@ router.post('/login', (req: Request, res: Response) => {
 
   db.prepare('UPDATE users SET last_login_at = datetime(\'now\') WHERE id = ?').run(user.id);
   const token = signToken({ userId: user.id, role: user.role });
+  setTokenCookie(res, token);
   return res.json({ token, user: safe(user) });
 });
 
@@ -82,6 +96,11 @@ router.put('/profile', requireAuth, (req: Request, res: Response) => {
   if (!parsed.success) return res.status(400).json({ error: 'Données de profil invalides' });
   const profile = saveUserProfile(userId, parsed.data.data as Record<string, unknown>);
   res.json({ profile });
+});
+
+router.post('/logout', (_req: Request, res: Response) => {
+  res.clearCookie(COOKIE_NAME, { path: '/' });
+  res.json({ ok: true });
 });
 
 router.get('/config', optionalAuth, (_req: Request, res: Response) => {

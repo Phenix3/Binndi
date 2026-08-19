@@ -2,7 +2,9 @@ import { Router, type Request, type Response } from 'express';
 import { db } from '../db.js';
 import { requireAuth } from '../middleware/auth.js';
 import { getUserProfile } from '../services/profile.js';
+import { createChildLogger } from '../services/logger.js';
 
+const log = createChildLogger('rgpd');
 const router = Router();
 
 /**
@@ -36,7 +38,7 @@ router.delete('/account', requireAuth, (req: Request, res: Response) => {
     db.prepare('DELETE FROM users WHERE id = ?').run(userId);
   })();
 
-  console.log(`[rgpd] account_deleted user_id=${userId} email=${user.email}`);
+  log.info({ userId, email: user.email }, 'Compte supprimé (RGPD).');
   res.json({ ok: true, message: 'Votre compte et toutes vos données ont été supprimés.' });
 });
 

@@ -9,7 +9,9 @@ import {
   listPaymentOrders,
   maskPhone,
 } from '../services/payment.js';
+import { createChildLogger } from '../services/logger.js';
 
+const log = createChildLogger('payment-route');
 const router = Router();
 
 // ──────────────────────────────────────────────────────────────────
@@ -73,14 +75,12 @@ router.post('/initiate', requireAuth, async (req: Request, res: Response) => {
       email: parsed.data.email,
     });
 
-    console.log(
-      `[payment] initiate order=${result.orderId} ref=${result.kpayRefId} phone=${maskPhone(parsed.data.phone_number)}`
-    );
+    log.info({ orderId: result.orderId, ref: result.kpayRefId, phone: maskPhone(parsed.data.phone_number) }, 'Paiement initié.');
 
     res.json(result);
   } catch (error) {
     const message = (error as Error).message;
-    console.error(`[payment] initiate error: ${message}`);
+    log.error({ err: message }, 'Erreur lors de l\'initiation du paiement.');
 
     if (message.includes('désactivé')) {
       return res.status(400).json({ error: 'Le paiement est temporairement désactivé.' });
@@ -134,7 +134,7 @@ router.post('/webhook/kpay', async (req: Request, res: Response) => {
 
     const result = await handleKpayWebhook(payload, signature);
 
-    console.log(`[payment] webhook handled: orderId=${result.orderId} handled=${result.handled}`);
+    log.info({ orderId: result.orderId, handled: result.handled }, 'Webhook traité.');
 
     // K-PAY expects this specific response format
     res.json({
@@ -143,7 +143,7 @@ router.post('/webhook/kpay', async (req: Request, res: Response) => {
       reply: 'OK',
     });
   } catch (error) {
-    console.error(`[payment] webhook error: ${(error as Error).message}`);
+    log.error({ err: (error as Error).message }, 'Erreur lors du traitement du webhook.');
     res.status(500).json({ error: 'Webhook processing failed' });
   }
 });

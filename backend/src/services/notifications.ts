@@ -21,6 +21,9 @@ import { db } from '../db.js';
 import { getSetting } from './settings.js';
 import { sendMail, buildAdminGraceExpiryMail } from './mailer.js';
 import { graceExpiresAt } from './sanctions.js';
+import { createChildLogger } from './logger.js';
+
+const log = createChildLogger('notifications');
 
 export interface NotificationRow {
   id: number;
@@ -68,7 +71,7 @@ export function notifyAdmins(opts: {
     if (!createNotification({ userId: admin.id, type: opts.type, refKey: opts.refKey, data: opts.data })) continue;
     inserted += 1;
     sendMail({ to: admin.email, subject: opts.mail.subject, text: opts.mail.text, html: opts.mail.html }).catch((err) => {
-      console.error('[mail] Échec de l\'envoi de l\'e-mail d\'alerte admin :', err instanceof Error ? err.message : err);
+      log.error({ err }, 'Échec de l\'envoi de l\'e-mail d\'alerte admin.');
     });
   }
   return inserted;

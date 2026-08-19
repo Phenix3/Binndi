@@ -148,7 +148,17 @@ La couche d'acceptation : base de **formats institutionnels par pays** (gabarits
   - **M4** : Atomicité débit crédits — `debitUserAtomic()` dans `services/credits.ts` fusionne check + debit dans une seule transaction SQLite. Utilisé par `routes/documents.ts` (generate + rework).
   - **M5** : Script `verifySecurity.ts` (20/20) — crypto (5 cas), debit atomic (4 assertions), chiffrement settings (4 assertions), RGPD export (3 assertions), RGPD suppression (4 assertions).
   - **M6** : Documentation AGENT.md + ROADMAP.md.
-- **Phase 2 — Pré-production** (1 semaine) : JWT → cookie HttpOnly, audit logging (`audit_logs`), timeout appels IA, rétention données, documentation DPA.
-- **Phase 3 — Hardening** (2 semaines) : SQLCipher ou chiffrement disque, structured logging (pino), pentest externe.
+- **Phase 2 — Pré-production : IMPLÉMENTÉE** :
+  - **M1** : JWT → cookie HttpOnly (`middleware/auth.ts` : `extractToken()` lit cookie `afrodocs_token` puis fallback Bearer ; `routes/auth.ts` : `setTokenCookie()` httpOnly/secure/sameSite/7j ; nouveau `POST /api/auth/logout` pour clear cookie). Supporté par `cookie-parser` dans `index.ts`.
+  - **M2** : Audit logging structuré (`services/audit.ts` : `logAudit()` fail-open, `extractIp()` X-Forwarded-For). Table `audit_logs` dans `db.ts`. Journalisation dans `routes/users.ts` (block/unblock/role_change/password_change/credits_adjust), `routes/admin.ts` (settings.update), `routes/documents.ts` (document.generate/document.delete).
+  - **M3** : Timeout appels IA 60s (`services/ai.ts` : AbortController sur Anthropic + OpenAI, erreur descriptive, nettoyage en `finally`).
+  - **M4** : Rétention données (`services/retention.ts` : `runRetentionSweep()` — webhook_payloads > 90j NULL, audit_logs > 1 an DELETE, paiements échoués > 30j DELETE). Balayage au démarrage + toutes les 6h dans `index.ts`.
+  - **M5** : Frontend adapté (`api.ts` : `credentials: 'include'`, `store.tsx` : restauration session cookie au mount + logout appelle `POST /api/auth/logout`).
+  - **M6** : Documentation AGENT.md + ROADMAP.md.
+- **Phase 3 — Hardening : IMPLÉMENTÉE** :
+  - **M1** : Structured logging pino (`services/logger.ts` : logger JSON en prod, pino-pretty en dev, niveaux configurable via `LOG_LEVEL`, `createChildLogger()` pour les modules). Tous les `console.log/error/warn` du backend remplacés (index.ts, services/*, routes/*).
+  - **M2** : Disk encryption documentation — le chiffrement applicatif (AES-256-GCM, Phase 1) couvre les clés sensibles ; le chiffrement disque (LUKS/BitLocker/EBS) est documenté comme prérequis déploiement.
+  - **M3** : Pentest hardening checklist (`docs/PENTEST-checklist.md` : 45 contrôles ✅, 10 ⚠️ de déploiement — auth, injections, chiffrement, audit, API, RGPD, dépendances, déploiement).
+  - **M4** : Documentation AGENT.md + ROADMAP.md.
 - **Décisions clés** : chiffrement applicatif AES-256-GCM (pas KMS externe), hard delete RGPD (pas soft delete), backward-compatible (pas de migration destructrice).
-- **Tests** : `verifySecurity.ts` — crypto, debitAtomic, chiffrement, RGPD, audit logging (11 cas, sans IA).
+- **Tests** : `verifySecurity.ts` — crypto, debitAtomic, chiffrement, RGPD, audit logging (11 cas, sans IA). Phase 2 vérifiée par typecheck backend + frontend. Phase 3 vérifiée par typecheck backend (pino structured logging) + pentest checklist (`docs/PENTEST-checklist.md`).

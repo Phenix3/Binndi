@@ -22,6 +22,9 @@ import { db } from '../db.js';
 import { getSetting } from './settings.js';
 import { sendAccountBlockedEmail, sendAccountWarningEmail, buildAdminUserWarnedMail } from './mailer.js';
 import { notifyAdmins } from './notifications.js';
+import { createChildLogger } from './logger.js';
+
+const log = createChildLogger('sanctions');
 
 export interface ReworkSanctionResult {
   warned: boolean;
@@ -103,7 +106,7 @@ export function applyReworkSanction(userId: number): ReworkSanctionResult {
       remainingRefusals: grace,
       graceExpiresAt: graceExpiresAt(warnedAtNow, graceDays),
     }).catch((mailErr) => {
-      console.error('[mail] Échec de l\'envoi de l\'e-mail d\'avertissement :', mailErr instanceof Error ? mailErr.message : mailErr);
+      log.error({ err: mailErr }, 'Échec de l\'envoi de l\'e-mail d\'avertissement.');
     });
     // Alerte aux administrateurs (in-app + e-mail) : un compte vient de passer
     // en statut « Averti ». Dédupliquée par ref_key (un cycle = une alerte).
@@ -148,7 +151,7 @@ function doBlock(userId: number, siteName: string, userName: string, userEmail: 
     .run('Refus répétés du harness de modification (seuil atteint)', userId);
   if (res.changes <= 0) return false;
   sendAccountBlockedEmail({ userName, userEmail, siteName }).catch((mailErr) => {
-    console.error('[mail] Échec de l\'envoi de l\'e-mail de blocage :', mailErr instanceof Error ? mailErr.message : mailErr);
+    log.error({ err: mailErr }, 'Échec de l\'envoi de l\'e-mail de blocage.');
   });
   return true;
 }

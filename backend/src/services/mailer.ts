@@ -1,5 +1,8 @@
 import nodemailer from 'nodemailer';
 import { getSetting } from './settings.js';
+import { createChildLogger } from './logger.js';
+
+const log = createChildLogger('mail');
 
 /**
  * Service d'envoi d'e-mails (SMTP).
@@ -51,7 +54,7 @@ export async function sendMail(opts: {
 }): Promise<SentMail> {
   const cfg = getMailConfig();
   if (!isMailConfigured()) {
-    console.log(`[mail:dev] À : ${opts.to}\nSujet : ${opts.subject}\n${opts.text}`);
+    log.debug({ to: opts.to, subject: opts.subject }, '[mail:dev] E-mail non configuré, journalisé en console.');
     return { sent: false, channel: 'console' };
   }
   const transporter = nodemailer.createTransport({

@@ -1,6 +1,9 @@
 import crypto from 'node:crypto';
 import { db } from '../db.js';
 import { getSetting } from './settings.js';
+import { createChildLogger } from './logger.js';
+
+const log = createChildLogger('payment');
 
 // ──────────────────────────────────────────────────────────────────
 // Types
@@ -368,7 +371,7 @@ export async function handleKpayWebhook(
   // Verify signature if webhook secret is configured
   if (settings.webhookSecret) {
     if (!verifyKpaySignature(payload, signature, settings.webhookSecret)) {
-      console.error('[payment] webhook signature invalid');
+      log.warn('Webhook signature invalide.');
       throw new Error('Signature invalide');
     }
   }
@@ -389,13 +392,13 @@ export async function handleKpayWebhook(
     } | undefined;
 
   if (!order) {
-    console.error(`[payment] webhook: order not found for refid=${refid}`);
+    log.warn({ refid }, 'Webhook : commande introuvable.');
     return { handled: false, orderId: 0 };
   }
 
   // Idempotence: already processed
   if (order.status === 'succeeded' || order.status === 'failed' || order.status === 'cancelled') {
-    console.log(`[payment] webhook: order ${order.id} already in status ${order.status}, ignoring`);
+    log.debug({ orderId: order.id, status: order.status }, 'Webhook ignoré (déjà traité).');
     return { handled: false, orderId: order.id };
   }
 
@@ -438,7 +441,7 @@ export async function handleKpayWebhook(
       }
     })();
 
-    console.log(`[payment] webhook: order ${order.id} succeeded, credited ${order.user_id}`);
+    log.info({ orderId: order.id, userId: order.user_id }, 'Webhook : paiement réussi, crédité.');
     return { handled: true, orderId: order.id };
   } else {
     // Payment failed or cancelled
@@ -455,7 +458,7 @@ export async function handleKpayWebhook(
        WHERE id = ?`
     ).run(newStatus, tid, now, payload, statusdesc, momtransactionid || null, now, order.id);
 
-    console.log(`[payment] webhook: order ${order.id} status=${newStatus} (${statusdesc})`);
+    log.info({ orderId: order.id, status: newStatus, statusdesc }, 'Webhook : statut mis à jour.');
     return { handled: true, orderId: order.id };
   }
 }
@@ -508,7 +511,7 @@ export function expirePendingPayments(): number {
   ).run(cutoff);
 
   if (result.changes > 0) {
-    console.log(`[payment] expired ${result.changes} pending payments`);
+    log.info({ count: result.changes }, 'Paiements en attente expirés.');
   }
 
   return result.changes;

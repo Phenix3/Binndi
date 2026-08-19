@@ -31,6 +31,9 @@ export interface GenerateOptions {
   model?: string | null;
 }
 
+// Timeout IA (Phase 2) : 60 secondes. Un provider lent ne bloque pas un thread indéfiniment.
+const AI_TIMEOUT_MS = 60_000;
+
 export async function generateText(provider: Provider, opts: GenerateOptions): Promise<string> {
   const model = opts.model || provider.default_model;
   const temperature = opts.temperature ?? 0.7;
@@ -38,20 +41,27 @@ export async function generateText(provider: Provider, opts: GenerateOptions): P
 
   if (!provider.api_key) {
     throw new AiError(
-      `Le fournisseur « ${provider.name} » n'a pas de clé API configurée. Renseignez-la depuis l'espace administrateur.`
+      `Le fournisseur \u00ab ${provider.name} \u00bb n\u2019a pas de cl\u00e9 API configur\u00e9e. Renseignez-la depuis l\u2019espace administrateur.`
     );
   }
+
+  // Timeout via AbortController — le signal est pass\u00e9 aux deux SDKs.
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), AI_TIMEOUT_MS);
 
   try {
     if (provider.type === 'anthropic') {
       const client = new Anthropic({ apiKey: provider.api_key });
-      const msg = await client.messages.create({
-        model,
-        max_tokens: maxTokens,
-        temperature,
-        system: opts.system,
-        messages: [{ role: 'user', content: opts.user }],
-      });
+      const msg = await client.messages.create(
+        {
+          model,
+          max_tokens: maxTokens,
+          temperature,
+          system: opts.system,
+          messages: [{ role: 'user', content: opts.user }],
+        },
+        { signal: controller.signal }
+      );
       return msg.content
         .map((block) => (block.type === 'text' ? block.text : ''))
         .join('')
@@ -63,22 +73,32 @@ export async function generateText(provider: Provider, opts: GenerateOptions): P
       apiKey: provider.api_key,
       baseURL: provider.base_url || 'https://api.openai.com/v1',
     });
-    const completion = await client.chat.completions.create({
-      model,
-      temperature,
-      max_tokens: maxTokens,
-      messages: [
-        { role: 'system', content: opts.system },
-        { role: 'user', content: opts.user },
-      ],
-    });
+    const completion = await client.chat.completions.create(
+      {
+        model,
+        temperature,
+        max_tokens: maxTokens,
+        messages: [
+          { role: 'system', content: opts.system },
+          { role: 'user', content: opts.user },
+        ],
+      },
+      { signal: controller.signal }
+    );
     const content = completion.choices[0]?.message?.content;
-    if (!content) throw new AiError('L’IA a renvoyé une réponse vide.');
+    if (!content) throw new AiError('L\u2019IA a renvoy\u00e9 une r\u00e9ponse vide.');
     return content.trim();
   } catch (err) {
     if (err instanceof AiError) throw err;
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new AiError(
+        `Le fournisseur IA \u00ab ${provider.name} \u00bb a d\u00e9pass\u00e9 le d\u00e9lai de ${AI_TIMEOUT_MS / 1000}s.`
+      );
+    }
     const message = err instanceof Error ? err.message : String(err);
-    throw new AiError(`Erreur du fournisseur IA « ${provider.name} » (${model}) : ${message.slice(0, 500)}`);
+    throw new AiError(`Erreur du fournisseur IA \u00ab ${provider.name} \u00bb (${model}) : ${message.slice(0, 500)}`);
+  } finally {
+    clearTimeout(timeout);
   }
 }
 

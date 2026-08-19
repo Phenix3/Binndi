@@ -15,6 +15,7 @@ import { createDelivery, latestDelivery, recordFeedback, FeedbackError } from '.
 import { REJECTION_REASONS } from '../types.js';
 import { toMarkdown, toHtml, toDocxBuffer, toPdfBuffer } from '../services/export.js';
 import { normalizeTemplateConfig } from '../services/templateConfig.js';
+import { logAudit, extractIp } from '../services/audit.js';
 
 const router = Router();
 
@@ -146,6 +147,8 @@ router.delete('/:id', requireAuth, (req: Request, res: Response) => {
   const doc = loadDoc(Number(req.params.id), userId);
   if (!doc) return res.status(404).json({ error: 'Document introuvable' });
   db.prepare('DELETE FROM documents WHERE id = ?').run(doc.id);
+  logAudit({ userId, action: 'document.delete', targetType: 'document', targetId: doc.id,
+    details: { title: doc.title, status: doc.status }, ipAddress: extractIp(req) });
   res.json({ ok: true });
 });
 
@@ -278,6 +281,8 @@ router.post('/:id/generate', requireAuth, async (req: Request, res: Response) =>
     // Boucle d'acceptation (B4) : un renouvellement est une nouvelle remise (fail-open).
     if (nextStatus === 'renewed') createDelivery(docId);
     const updated = loadDoc(docId, userId);
+    logAudit({ userId, action: 'document.generate', targetType: 'document', targetId: docId,
+      details: { type_name: docType.name }, ipAddress: extractIp(req) });
     res.json({ document: updated, trace, credits_charged: cost, conformity: outcome.summary, conformity_autofix_applied: outcome.autofixApplied });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

@@ -6,6 +6,10 @@ import { requireAuth, requireAdmin } from '../middleware/auth.js';
 import { creditUser, debitUser } from '../services/credits.js';
 import { getSetting } from '../services/settings.js';
 import { sendAccountBlockedEmail, sendAccountReactivatedEmail } from '../services/mailer.js';
+import { logAudit, extractIp } from '../services/audit.js';
+import { createChildLogger } from '../services/logger.js';
+
+const log = createChildLogger('admin-users');
 
 const router = Router();
 router.use(requireAuth, requireAdmin);
@@ -126,6 +130,30 @@ router.patch('/:id', (req: Request, res: Response) => {
     db.prepare(`UPDATE users SET ${updates.join(', ')} WHERE id = ?`).run(...values, id);
   }
 
+  // Audit logging (Phase 2) : trace structurée des actions critiques admin.
+  const adminId = (req as Request & { userId: number }).userId;
+  const ip = extractIp(req);
+  if (parsed.data.is_active === false && user.is_active === 1) {
+    logAudit({ userId: adminId, action: 'user.block', targetType: 'user', targetId: id,
+      details: { reason: parsed.data.block_reason?.trim() || 'Blocage manuel', email: user.email }, ipAddress: ip });
+  }
+  if (parsed.data.is_active === true && user.is_active === 0) {
+    logAudit({ userId: adminId, action: 'user.unblock', targetType: 'user', targetId: id,
+      details: { email: user.email }, ipAddress: ip });
+  }
+  if (parsed.data.role !== undefined) {
+    logAudit({ userId: adminId, action: 'user.role_change', targetType: 'user', targetId: id,
+      details: { new_role: parsed.data.role, email: user.email }, ipAddress: ip });
+  }
+  if (parsed.data.password !== undefined) {
+    logAudit({ userId: adminId, action: 'user.password_change', targetType: 'user', targetId: id,
+      details: { email: user.email }, ipAddress: ip });
+  }
+  if (parsed.data.credits !== undefined) {
+    logAudit({ userId: adminId, action: 'user.credits_adjust', targetType: 'user', targetId: id,
+      details: { amount: parsed.data.credits, op: parsed.data.credits_op, email: user.email }, ipAddress: ip });
+  }
+
   // E-mail de blocage lors d'un blocage manuel (transition actif → bloqué uniquement,
   // pour éviter les doublons) — fire-and-forget : ne doit jamais faire échouer la réponse.
   if (parsed.data.is_active === false && user.is_active === 1) {
@@ -137,7 +165,7 @@ router.patch('/:id', (req: Request, res: Response) => {
       blockedBy: 'manual',
       ...(reason ? { reason } : {}),
     }).catch((mailErr) => {
-      console.error('[mail] Échec de l\'envoi de l\'e-mail de blocage :', mailErr instanceof Error ? mailErr.message : mailErr);
+      log.error({ err: mailErr }, 'Échec de l\'envoi de l\'e-mail de blocage.');
     });
   }
 
@@ -149,7 +177,7 @@ router.patch('/:id', (req: Request, res: Response) => {
       userEmail: user.email,
       siteName: getSetting('site_name') ?? 'AfroDocs',
     }).catch((mailErr) => {
-      console.error('[mail] Échec de l\'envoi de l\'e-mail de réactivation :', mailErr instanceof Error ? mailErr.message : mailErr);
+      log.error({ err: mailErr }, 'Échec de l\'envoi de l\'e-mail de réactivation.');
     });
   }
 

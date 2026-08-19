@@ -2,7 +2,10 @@ import { db } from '../db.js';
 import { generateText, getProvider, AiError } from './ai.js';
 import { parseSections, sectionLines, BLOCK_KINDS } from './sections.js';
 import { getCountry } from '../data/countries.js';
+import { createChildLogger } from './logger.js';
 import type { DocumentType, FormatVariant, FormatVariantSpec, InstitutionKind, ConformityCheck, ConformityReport, ConformityStatus, ConformitySummary } from '../types.js';
+
+const log = createChildLogger('conformity');
 
 /**
  * Conformité documentaire — VERROUILLÉE (même philosophie que le harness rework).
@@ -483,12 +486,12 @@ export function variantLabel(v: FormatVariant): string {
  */
 export async function applyDocumentConformity(params: ApplyConformityParams): Promise<{ content: string; outcome: ConformityOutcome }> {
   const { docId, type, content, data, country, region, institutionKind = 'generic', autofix } = params;
-  const log = (msg: string) => console.log(`[conformity] ${msg}`);
+
   try {
     const variant = resolveFormatVariant(type.id, country, region, institutionKind);
     if (!variant) {
       // Signal de données manquantes : pilote l'écriture des variants (couverture).
-      log(`no-variant type=${type.id} country=${country ?? '-'} region=${region ?? '-'}`);
+      log.debug({ typeId: type.id, country: country ?? '-', region: region ?? '-' }, 'no-variant.');
       return { content, outcome: { summary: null, autofixApplied: false } };
     }
     let report = validateConformity(content, variant, data, type.template);
@@ -500,10 +503,10 @@ export async function applyDocumentConformity(params: ApplyConformityParams): Pr
         autofixApplied = fix.applied;
         finalContent = fix.content;
         report = fix.after;
-        log(`autofix=${fix.applied ? 'applied' : 'skipped'} type=${type.id} variant=${variant.id} score=${fix.before.score}->${fix.after.score}`);
+        log.info({ applied: fix.applied, typeId: type.id, variantId: variant.id, before: fix.before.score, after: fix.after.score }, 'autofix result.');
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        log(`autofix=skipped(error) type=${type.id} variant=${variant.id} : ${message.slice(0, 200)}`);
+        log.warn({ typeId: type.id, variantId: variant.id, err: message.slice(0, 200) }, 'autofix skipped (error).');
         // Garde anti-régression : le contenu d'origine est conservé.
       }
     }
@@ -512,7 +515,7 @@ export async function applyDocumentConformity(params: ApplyConformityParams): Pr
       variant.id,
       docId
     );
-    log(`variant=${variant.id} status=${report.status} score=${report.score} verified=${variant.verified ? 1 : 0}`);
+    log.debug({ variantId: variant.id, status: report.status, score: report.score, verified: variant.verified }, 'conformity check.');
     return {
       content: finalContent,
       outcome: {
@@ -528,7 +531,7 @@ export async function applyDocumentConformity(params: ApplyConformityParams): Pr
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    log(`skipped(error) type=${type.id} doc=${docId} : ${message.slice(0, 200)}`);
+    log.error({ typeId: type.id, docId, err: message.slice(0, 200) }, 'conformity skipped (error).');
     return { content, outcome: { summary: null, autofixApplied: false } };
   }
 }

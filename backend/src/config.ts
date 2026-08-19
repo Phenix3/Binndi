@@ -61,6 +61,7 @@ export function assertSafeConfig(): void {
     }
   }
 
+  // config.ts est chargé avant logger.ts — console direct (pas de dépendance circulaire).
   for (const w of warnings) console.warn(`[config] alerte : ${w}`);
   if (errors.length > 0) {
     for (const e of errors) console.error(`[config] erreur : ${e}`);

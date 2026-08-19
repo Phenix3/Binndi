@@ -257,6 +257,23 @@ CREATE INDEX IF NOT EXISTS idx_payment_orders_kpay_id ON payment_orders(kpay_pay
 CREATE INDEX IF NOT EXISTS idx_payment_orders_user ON payment_orders(user_id);
 CREATE INDEX IF NOT EXISTS idx_payment_orders_status ON payment_orders(status);
 CREATE INDEX IF NOT EXISTS idx_payment_orders_created ON payment_orders(created_at);
+
+-- Audit logging (Phase 2 sécurité) : trace structurée des actions critiques.
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER,           -- admin qui a fait l'action (NULL = système)
+  action TEXT NOT NULL,      -- 'user.block', 'settings.update', etc.
+  target_type TEXT,          -- 'user', 'document', 'settings', etc.
+  target_id INTEGER,
+  details TEXT NOT NULL DEFAULT '{}', -- JSON : ce qui a changé
+  ip_address TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY (user_id) REFERENCES users(id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_logs_user ON audit_logs(user_id);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_action ON audit_logs(action);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at);
 `);
 
 function columnExists(table: string, column: string): boolean {
