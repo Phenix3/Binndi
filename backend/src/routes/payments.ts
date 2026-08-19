@@ -1,0 +1,194 @@
+import { Router, type Request, type Response } from 'express';
+import { z } from 'zod';
+import { requireAuth } from '../middleware/auth.js';
+import {
+  initiatePayment,
+  handleKpayWebhook,
+  getPaymentStatus,
+  checkKpayStatus,
+  listPaymentOrders,
+  maskPhone,
+} from '../services/payment.js';
+
+const router = Router();
+
+// ──────────────────────────────────────────────────────────────────
+// Rate limiting (simple in-memory)
+// ──────────────────────────────────────────────────────────────────
+
+const rateLimitMap = new Map<string, { count: number; resetAt: number }>();
+const RATE_LIMIT_WINDOW = 60 * 1000; // 1 minute
+const RATE_LIMIT_MAX = 5; // 5 requests per minute
+
+function checkRateLimit(userId: number): boolean {
+  const key = `payment:${userId}`;
+  const now = Date.now();
+  const entry = rateLimitMap.get(key);
+
+  if (!entry || now > entry.resetAt) {
+    rateLimitMap.set(key, { count: 1, resetAt: now + RATE_LIMIT_WINDOW });
+    return true;
+  }
+
+  if (entry.count >= RATE_LIMIT_MAX) {
+    return false;
+  }
+
+  entry.count++;
+  return true;
+}
+
+// ──────────────────────────────────────────────────────────────────
+// POST /api/payments/initiate — Initiate a payment
+// ──────────────────────────────────────────────────────────────────
+
+router.post('/initiate', requireAuth, async (req: Request, res: Response) => {
+  const { userId } = req as Request & { userId: number };
+
+  // Rate limiting
+  if (!checkRateLimit(userId)) {
+    return res.status(429).json({ error: 'Trop de demandes. Réessayez dans une minute.' });
+  }
+
+  // Validate input
+  const parsed = z
+    .object({
+      package_id: z.number().int().positive(),
+      phone_number: z.string().min(8).max(20),
+      customer_name: z.string().max(100).optional(),
+      email: z.string().email().optional(),
+    })
+    .safeParse(req.body);
+
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Paramètres invalides' });
+  }
+
+  try {
+    const result = await initiatePayment({
+      userId,
+      packageId: parsed.data.package_id,
+      phoneNumber: parsed.data.phone_number,
+      customerName: parsed.data.customer_name,
+      email: parsed.data.email,
+    });
+
+    console.log(
+      `[payment] initiate order=${result.orderId} ref=${result.kpayRefId} phone=${maskPhone(parsed.data.phone_number)}`
+    );
+
+    res.json(result);
+  } catch (error) {
+    const message = (error as Error).message;
+    console.error(`[payment] initiate error: ${message}`);
+
+    if (message.includes('désactivé')) {
+      return res.status(400).json({ error: 'Le paiement est temporairement désactivé.' });
+    }
+    if (message.includes('introuvable')) {
+      return res.status(404).json({ error: 'Pack de crédits introuvable.' });
+    }
+    if (message.includes('incomplète')) {
+      return res.status(500).json({ error: 'Configuration de paiement incomplète.' });
+    }
+
+    res.status(502).json({ error: 'Erreur du service de paiement. Réessayez.' });
+  }
+});
+
+// ──────────────────────────────────────────────────────────────────
+// GET /api/payments/:id/status — Check payment status
+// ──────────────────────────────────────────────────────────────────
+
+router.get('/:id/status', requireAuth, (req: Request, res: Response) => {
+  const { userId } = req as Request & { userId: number };
+  const orderId = parseInt(req.params.id, 10);
+
+  if (isNaN(orderId)) {
+    return res.status(400).json({ error: 'ID invalide' });
+  }
+
+  const status = getPaymentStatus(orderId, userId);
+
+  if (!status) {
+    return res.status(404).json({ error: 'Commande introuvable' });
+  }
+
+  res.json(status);
+});
+
+// ──────────────────────────────────────────────────────────────────
+// POST /api/payments/webhook/kpay — K-PAY webhook callback
+// ──────────────────────────────────────────────────────────────────
+
+router.post('/webhook/kpay', async (req: Request, res: Response) => {
+  try {
+    // Get raw body for signature verification
+    const payload = JSON.stringify(req.body);
+
+    // Get signature from headers (K-PAY may send it in different headers)
+    const signature =
+      (req.headers['x-kpay-signature'] as string) ||
+      (req.headers['x-webhook-signature'] as string) ||
+      '';
+
+    const result = await handleKpayWebhook(payload, signature);
+
+    console.log(`[payment] webhook handled: orderId=${result.orderId} handled=${result.handled}`);
+
+    // K-PAY expects this specific response format
+    res.json({
+      tid: req.body.tid || '',
+      refid: req.body.refid || '',
+      reply: 'OK',
+    });
+  } catch (error) {
+    console.error(`[payment] webhook error: ${(error as Error).message}`);
+    res.status(500).json({ error: 'Webhook processing failed' });
+  }
+});
+
+// ──────────────────────────────────────────────────────────────────
+// POST /api/payments/:id/check — Manually check status with K-PAY
+// ──────────────────────────────────────────────────────────────────
+
+router.get('/:id/check', requireAuth, async (req: Request, res: Response) => {
+  const { userId } = req as Request & { userId: number };
+  const orderId = parseInt(req.params.id, 10);
+
+  if (isNaN(orderId)) {
+    return res.status(400).json({ error: 'ID invalide' });
+  }
+
+  const status = getPaymentStatus(orderId, userId);
+
+  if (!status) {
+    return res.status(404).json({ error: 'Commande introuvable' });
+  }
+
+  try {
+    const kpayStatus = await checkKpayStatus(status.kpayRefId);
+    res.json({
+      local: status,
+      kpay: kpayStatus,
+    });
+  } catch (error) {
+    res.status(502).json({ error: 'Impossible de vérifier le statut auprès de K-PAY' });
+  }
+});
+
+// ──────────────────────────────────────────────────────────────────
+// GET /api/payments — List user's payment history
+// ──────────────────────────────────────────────────────────────────
+
+router.get('/', requireAuth, (req: Request, res: Response) => {
+  const { userId } = req as Request & { userId: number };
+  const limit = parseInt(req.query.limit as string) || 20;
+  const offset = parseInt(req.query.offset as string) || 0;
+
+  const { orders, total } = listPaymentOrders({ userId, limit, offset });
+
+  res.json({ orders, total, limit, offset });
+});
+
+export default router;

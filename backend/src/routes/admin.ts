@@ -12,6 +12,7 @@ import { normalizeTemplateConfig } from '../services/templateConfig.js';
 import { graceExpiresAt, sanctionStatus } from '../services/sanctions.js';
 import { listNotifications, unreadNotificationsCount, markNotificationRead, markAllNotificationsRead } from '../services/notifications.js';
 import { INSTITUTION_KINDS, normalizeFormatVariant } from '../services/conformity.js';
+import { listPaymentOrders, getPaymentStats, getKpaySettings, expirePendingPayments } from '../services/payment.js';
 import type { FieldConfig, Agent, Currency, InstitutionKind } from '../types.js';
 
 const router = Router();
@@ -419,6 +420,15 @@ router.patch('/settings', (req: Request, res: Response) => {
       default_writer_agent_id: z.number().int().nullable().optional(),
       default_reviewer_agent_id: z.number().int().nullable().optional(),
       pricing_tiers: z.array(z.object({ min_credits: z.number().min(0), unit_price: z.number().min(0) })).optional(),
+      // K-PAY settings
+      payment_mode: z.enum(['sandbox', 'live']).optional(),
+      kpay_enabled: z.boolean().optional(),
+      kpay_api_key: z.string().max(255).optional(),
+      kpay_username: z.string().max(255).optional(),
+      kpay_password: z.string().max(255).optional(),
+      kpay_retailer_id: z.string().max(255).optional(),
+      kpay_webhook_secret: z.string().max(255).optional(),
+      kpay_default_provider: z.string().max(50).optional(),
     })
     .safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Données invalides' });
@@ -450,6 +460,15 @@ router.patch('/settings', (req: Request, res: Response) => {
   if (s.default_writer_agent_id !== undefined) setSetting('default_writer_agent_id', String(s.default_writer_agent_id ?? ''));
   if (s.default_reviewer_agent_id !== undefined) setSetting('default_reviewer_agent_id', String(s.default_reviewer_agent_id ?? ''));
   if (s.pricing_tiers !== undefined) setSetting('pricing_tiers', JSON.stringify(s.pricing_tiers));
+  // K-PAY settings
+  if (s.payment_mode !== undefined) setSetting('payment_mode', s.payment_mode);
+  if (s.kpay_enabled !== undefined) setSetting('kpay_enabled', s.kpay_enabled ? '1' : '0');
+  if (s.kpay_api_key !== undefined && s.kpay_api_key !== '') setSetting('kpay_api_key', s.kpay_api_key);
+  if (s.kpay_username !== undefined && s.kpay_username !== '') setSetting('kpay_username', s.kpay_username);
+  if (s.kpay_password !== undefined && s.kpay_password !== '') setSetting('kpay_password', s.kpay_password);
+  if (s.kpay_retailer_id !== undefined && s.kpay_retailer_id !== '') setSetting('kpay_retailer_id', s.kpay_retailer_id);
+  if (s.kpay_webhook_secret !== undefined && s.kpay_webhook_secret !== '') setSetting('kpay_webhook_secret', s.kpay_webhook_secret);
+  if (s.kpay_default_provider !== undefined) setSetting('kpay_default_provider', s.kpay_default_provider);
   res.json({ settings: getSettings() });
 });
 
@@ -734,6 +753,24 @@ router.get('/overview', (_req: Request, res: Response) => {
     .get() as { answered: number | null; accepted: number | null };
   const accAnswered = Number(acc.answered ?? 0);
   const accAccepted = Number(acc.accepted ?? 0);
+  // Paiements K-PAY : stats des 30 derniers jours.
+  const paymentStats30d = db
+    .prepare(
+      `SELECT COUNT(*) as total,
+              SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END) as successful,
+              SUM(CASE WHEN status IN ('pending', 'processing') THEN 1 ELSE 0 END) as pending,
+              SUM(CASE WHEN status = 'succeeded' THEN amount ELSE 0 END) as collected
+       FROM payment_orders
+       WHERE created_at >= datetime('now', '-30 days')`
+    )
+    .get() as { total: number; successful: number; pending: number; collected: number };
+  const payments = {
+    totalOrders: paymentStats30d.total,
+    successfulOrders: paymentStats30d.successful,
+    pendingOrders: paymentStats30d.pending,
+    collected: paymentStats30d.collected || 0,
+    successRate: paymentStats30d.total > 0 ? Math.round((paymentStats30d.successful / paymentStats30d.total) * 100) : 0,
+  };
   res.json({
     stats: { users, docs, generated, creditsTotal, creditsSpent, purchases, docTypes, providers },
     recent_documents: recentDocs,
@@ -750,6 +787,7 @@ router.get('/overview', (_req: Request, res: Response) => {
       accepted: accAccepted,
       rate: accAnswered > 0 ? Math.round((accAccepted / accAnswered) * 100) : 0,
     },
+    payments,
   });
 });
 
@@ -782,6 +820,42 @@ router.post('/enrichment/apply', (req: Request, res: Response) => {
     if (err instanceof EnrichmentError) return res.status(err.status).json({ error: err.message });
     throw err;
   }
+});
+
+// ---------- Paiements (K-PAY) ----------
+router.get('/payments', (req: Request, res: Response) => {
+  const status = req.query.status as string | undefined;
+  const userId = req.query.user_id ? parseInt(req.query.user_id as string, 10) : undefined;
+  const from = req.query.from as string | undefined;
+  const to = req.query.to as string | undefined;
+  const limit = parseInt(req.query.limit as string) || 50;
+  const offset = parseInt(req.query.offset as string) || 0;
+  const { orders, total } = listPaymentOrders({ status, userId, from, to, limit, offset });
+  res.json({ orders, total, limit, offset });
+});
+
+router.get('/payments/stats', (_req: Request, res: Response) => {
+  const stats = getPaymentStats();
+  res.json(stats);
+});
+
+router.get('/payments/kpay-settings', (_req: Request, res: Response) => {
+  const settings = getKpaySettings();
+  res.json({
+    enabled: settings.enabled,
+    mode: settings.mode,
+    defaultProvider: settings.defaultProvider,
+    hasApiKey: !!settings.apiKey,
+    hasUsername: !!settings.username,
+    hasPassword: !!settings.password,
+    hasRetailerId: !!settings.retailerId,
+    hasWebhookSecret: !!settings.webhookSecret,
+  });
+});
+
+router.post('/payments/expire', (_req: Request, res: Response) => {
+  const expired = expirePendingPayments();
+  res.json({ expired });
 });
 
 export default router;
