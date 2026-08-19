@@ -403,3 +403,16 @@ export interface PaymentStats {
   byCountry: Record<string, { count: number; total: number }>;
   byProvider: Record<string, { count: number; total: number }>;
 }
+
+export interface AuditLog {
+  id: number;
+  user_id: number | null;
+  action: string;
+  target_type: string | null;
+  target_id: number | null;
+  details: string;
+  ip_address: string | null;
+  created_at: string;
+  user_name: string | null;
+  user_email: string | null;
+}

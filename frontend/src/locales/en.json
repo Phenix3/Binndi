@@ -442,6 +442,7 @@
       "currencies": "Currencies",
       "settings": "Settings",
       "payments": "Payments",
+      "auditLogs": "Audit logs",
       "administration": "Administration"
     },
     "reworkRefusals": {
@@ -885,6 +886,21 @@
       "byCountry": "By country",
       "orders": "order(s)",
       "showing": "{{count}} of {{total}} order(s)"
+    },
+    "auditLogs": {
+      "title": "Audit logs",
+      "subtitle": "Structured trace of critical actions (user management, settings, document generation).",
+      "searchPlaceholder": "Search action, user, details…",
+      "allActions": "All actions",
+      "from": "From",
+      "to": "To",
+      "thAction": "Action",
+      "thUser": "User",
+      "thTarget": "Target",
+      "thDetails": "Details",
+      "thDate": "Date",
+      "empty": "No audit logs found.",
+      "showing": "{{count}} of {{total}} log(s)"
     }
   }
 }

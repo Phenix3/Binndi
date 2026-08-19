@@ -874,4 +874,63 @@ router.post('/payments/expire', (_req: Request, res: Response) => {
   res.json({ expired });
 });
 
+// ---------- Audit logs ----------
+
+router.get('/audit-logs', (req: Request, res: Response) => {
+  const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 200);
+  const offset = Math.max(Number(req.query.offset) || 0, 0);
+  const userId = req.query.user_id ? Number(req.query.user_id) : null;
+  const action = req.query.action ? String(req.query.action) : null;
+  const dateFrom = req.query.from ? String(req.query.from) : null;
+  const dateTo = req.query.to ? String(req.query.to) : null;
+  const search = req.query.q ? String(req.query.q) : null;
+
+  const conditions: string[] = [];
+  const params: (string | number)[] = [];
+
+  if (userId) {
+    conditions.push('a.user_id = ?');
+    params.push(userId);
+  }
+  if (action) {
+    conditions.push('a.action = ?');
+    params.push(action);
+  }
+  if (dateFrom) {
+    conditions.push('a.created_at >= ?');
+    params.push(dateFrom);
+  }
+  if (dateTo) {
+    conditions.push('a.created_at <= ?');
+    params.push(dateTo + ' 23:59:59');
+  }
+  if (search) {
+    conditions.push('(a.action LIKE ? OR a.target_type LIKE ? OR a.details LIKE ? OR u.name LIKE ? OR u.email LIKE ?)');
+    const pattern = `%${search}%`;
+    params.push(pattern, pattern, pattern, pattern, pattern);
+  }
+
+  const where = conditions.length > 0 ? 'WHERE ' + conditions.join(' AND ') : '';
+
+  const countRow = db.prepare(
+    `SELECT COUNT(*) as c FROM audit_logs a LEFT JOIN users u ON a.user_id = u.id ${where}`
+  ).get(...params) as { c: number };
+
+  const rows = db.prepare(
+    `SELECT a.id, a.user_id, a.action, a.target_type, a.target_id, a.details, a.ip_address, a.created_at,
+            u.name as user_name, u.email as user_email
+     FROM audit_logs a
+     LEFT JOIN users u ON a.user_id = u.id
+     ${where}
+     ORDER BY a.id DESC
+     LIMIT ? OFFSET ?`
+  ).all(...params, limit, offset);
+
+  // Collect unique actions for filter dropdown
+  const actions = (db.prepare('SELECT DISTINCT action FROM audit_logs ORDER BY action').all() as { action: string }[])
+    .map((r) => r.action);
+
+  res.json({ logs: rows, total: countRow.c, actions, limit, offset });
+});
+
 export default router;

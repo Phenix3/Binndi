@@ -442,6 +442,7 @@
       "currencies": "Devises",
       "settings": "Paramètres",
       "payments": "Paiements",
+      "auditLogs": "Journal d'audit",
       "administration": "Administration"
     },
     "reworkRefusals": {
@@ -885,6 +886,21 @@
       "byCountry": "Par pays",
       "orders": "commande(s)",
       "showing": "{{count}} sur {{total}} commande(s)"
+    },
+    "auditLogs": {
+      "title": "Journal d'audit",
+      "subtitle": "Traçabilité structurée des actions critiques (gestion utilisateurs, paramètres, génération de documents).",
+      "searchPlaceholder": "Rechercher action, utilisateur, détails…",
+      "allActions": "Toutes les actions",
+      "from": "Du",
+      "to": "Au",
+      "thAction": "Action",
+      "thUser": "Utilisateur",
+      "thTarget": "Cible",
+      "thDetails": "Détails",
+      "thDate": "Date",
+      "empty": "Aucun journal trouvé.",
+      "showing": "{{count}} sur {{total}} entrée(s)"
     }
   }
 }

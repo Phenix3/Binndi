@@ -6,14 +6,15 @@ import {
   FileType2,
   Bot,
   ShieldAlert,
-  Cable,
-  Package,
-  Coins,
-  Settings,
   ShieldCheck,
   ClipboardCheck,
   Sparkles,
   CreditCard,
+  Cable,
+  Package,
+  Coins,
+  Settings,
+  ScrollText,
 } from 'lucide-react';
 
 export default function AdminLayout() {
@@ -28,6 +29,7 @@ export default function AdminLayout() {
     { to: '/admin/deliveries', label: t('admin.nav.deliveries'), icon: ClipboardCheck },
     { to: '/admin/enrichment', label: t('admin.nav.enrichment'), icon: Sparkles },
     { to: '/admin/payments', label: t('admin.nav.payments'), icon: CreditCard },
+    { to: '/admin/audit-logs', label: t('admin.nav.auditLogs'), icon: ScrollText },
     { to: '/admin/providers', label: t('admin.nav.providers'), icon: Cable },
     { to: '/admin/packages', label: t('admin.nav.packages'), icon: Package },
     { to: '/admin/currencies', label: t('admin.nav.currencies'), icon: Coins },
