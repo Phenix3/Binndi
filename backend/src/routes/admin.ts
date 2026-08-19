@@ -13,6 +13,7 @@ import { graceExpiresAt, sanctionStatus } from '../services/sanctions.js';
 import { listNotifications, unreadNotificationsCount, markNotificationRead, markAllNotificationsRead } from '../services/notifications.js';
 import { INSTITUTION_KINDS, normalizeFormatVariant } from '../services/conformity.js';
 import { listPaymentOrders, getPaymentStats, getKpaySettings, expirePendingPayments } from '../services/payment.js';
+import { encrypt, decrypt } from '../services/crypto.js';
 import type { FieldConfig, Agent, Currency, InstitutionKind } from '../types.js';
 
 const router = Router();
@@ -257,9 +258,15 @@ const providerSchema = z.object({
 
 router.get('/providers', (_req: Request, res: Response) => {
   const rows = db
-    .prepare('SELECT id, name, type, base_url, default_model, is_active, created_at, CASE WHEN api_key = \'\' THEN 0 ELSE 1 END as has_key FROM providers ORDER BY id')
-    .all();
-  res.json({ providers: rows, model_suggestions: { openai: listAvailableModels('openai'), anthropic: listAvailableModels('anthropic') } });
+    .prepare('SELECT id, name, type, base_url, default_model, is_active, created_at, api_key FROM providers ORDER BY id')
+    .all() as { id: number; name: string; type: string; base_url: string | null; default_model: string; is_active: number; created_at: string; api_key: string }[];
+  // Ne jamais renvoyer la clé — indiquer si elle existe
+  const providers = rows.map((r) => ({
+    id: r.id, name: r.name, type: r.type, base_url: r.base_url,
+    default_model: r.default_model, is_active: r.is_active, created_at: r.created_at,
+    has_key: r.api_key !== '' && r.api_key !== null ? 1 : 0,
+  }));
+  res.json({ providers, model_suggestions: { openai: listAvailableModels('openai'), anthropic: listAvailableModels('anthropic') } });
 });
 
 router.post('/providers', (req: Request, res: Response) => {
@@ -268,7 +275,7 @@ router.post('/providers', (req: Request, res: Response) => {
   const p = parsed.data;
   const info = db
     .prepare('INSERT INTO providers (name, type, base_url, api_key, default_model, is_active) VALUES (?,?,?,?,?,?)')
-    .run(p.name, p.type, p.base_url ?? null, p.api_key, p.default_model, p.is_active ? 1 : 0);
+    .run(p.name, p.type, p.base_url ?? null, encrypt(p.api_key), p.default_model, p.is_active ? 1 : 0);
   res.status(201).json({ provider: db.prepare('SELECT * FROM providers WHERE id = ?').get(Number(info.lastInsertRowid)) });
 });
 
@@ -279,7 +286,8 @@ router.patch('/providers/:id', (req: Request, res: Response) => {
   const parsed = providerSchema.partial().safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Données invalides' });
   const p = parsed.data;
-  const apiKey = p.api_key !== undefined && p.api_key !== '' ? p.api_key : current.api_key;
+  // Chiffrer la clé si fournie et non vide ; conserver l'ancienne sinon
+  const apiKey = p.api_key !== undefined && p.api_key !== '' ? encrypt(p.api_key) : current.api_key;
   db.prepare('UPDATE providers SET name=?, type=?, base_url=?, api_key=?, default_model=?, is_active=? WHERE id=?').run(
     p.name ?? current.name,
     p.type ?? current.type,

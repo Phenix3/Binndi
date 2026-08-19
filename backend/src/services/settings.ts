@@ -1,5 +1,9 @@
 import { db } from '../db.js';
+import { encrypt, decrypt } from './crypto.js';
 import type { Currency, Settings } from '../types.js';
+
+// Clés dont la valeur est chiffrée au repos (AES-256-GCM).
+const SENSITIVE_KEYS = ['smtp_pass', 'kpay_password', 'kpay_webhook_secret'];
 
 const DEFAULTS: Record<string, string> = {
   site_name: 'AfroDocs',
@@ -31,13 +35,14 @@ const DEFAULTS: Record<string, string> = {
 
 export function getSetting(key: string): string | null {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined;
-  if (row) return row.value;
+  if (row) return SENSITIVE_KEYS.includes(key) ? decrypt(row.value) : row.value;
   if (key in DEFAULTS) return DEFAULTS[key];
   return null;
 }
 
 export function setSetting(key: string, value: string) {
-  db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
+  const stored = SENSITIVE_KEYS.includes(key) ? encrypt(value) : value;
+  db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, stored);
 }
 
 export function getCurrency(code: string): Currency | null {

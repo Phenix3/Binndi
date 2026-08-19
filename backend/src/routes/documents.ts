@@ -4,7 +4,7 @@ import { db } from '../db.js';
 import { requireAuth } from '../middleware/auth.js';
 import type { DocumentType, Document as DocRecord } from '../types.js';
 import { getSettings, getSetting } from '../services/settings.js';
-import { hasSufficientCredits, debitUser, refundUser } from '../services/credits.js';
+import { hasSufficientCredits, debitUser, debitUserAtomic, refundUser } from '../services/credits.js';
 import { mergeProfileFromDocument } from '../services/profile.js';
 import { runAgentPipeline, extractTitle, type GenerationContext } from '../services/generator.js';
 import { runRework, ReworkRefusedError, REWORK_MIN_INSTRUCTION, REWORK_MAX_INSTRUCTION } from '../services/rework.js';
@@ -234,12 +234,17 @@ router.post('/:id/generate', requireAuth, async (req: Request, res: Response) =>
 
   const settings = getSettings();
   const cost = docType.credits_cost;
-  if (!hasSufficientCredits(userId, Math.max(settings.min_credits_for_generation, cost))) {
+  const minCredits = Math.max(settings.min_credits_for_generation, cost);
+  if (!hasSufficientCredits(userId, minCredits)) {
     return res.status(402).json({ error: 'Crédits insuffisants. Rechargez votre compte depuis la page Tarifs.' });
   }
 
   db.prepare('UPDATE documents SET status = \'generating\', error = NULL, updated_at = datetime(\'now\') WHERE id = ?').run(docId);
-  debitUser(userId, cost, `Génération « ${docType.name} » (document #${docId})`);
+  // Débit atomique : check + debit dans la même transaction SQLite.
+  if (!debitUserAtomic(userId, cost, `Génération « ${docType.name} » (document #${docId})`)) {
+    db.prepare('UPDATE documents SET status = \'draft\', updated_at = datetime(\'now\') WHERE id = ?').run(docId);
+    return res.status(402).json({ error: 'Crédits insuffisants. Rechargez votre compte depuis la page Tarifs.' });
+  }
 
   const context: GenerationContext = {
     type: docType,
@@ -306,15 +311,20 @@ router.post('/:id/rework', requireAuth, async (req: Request, res: Response) => {
   const docType = getDocType(doc.document_type_id);
   if (!docType || !docType.is_active) return res.status(404).json({ error: 'Type de document introuvable ou désactivé' });
 
-  // Même invariante que la génération : débit avant appel, remboursement automatique en cas d'échec.
+  // Même invariante que la génération : débit atomique avant appel, remboursement automatique en cas d'échec.
   const settings = getSettings();
   const cost = docType.credits_cost;
-  if (!hasSufficientCredits(userId, Math.max(settings.min_credits_for_generation, cost))) {
+  const minCredits = Math.max(settings.min_credits_for_generation, cost);
+  if (!hasSufficientCredits(userId, minCredits)) {
     return res.status(402).json({ error: 'Crédits insuffisants. Rechargez votre compte depuis la page Tarifs.' });
   }
 
   db.prepare('UPDATE documents SET status = \'generating\', error = NULL, updated_at = datetime(\'now\') WHERE id = ?').run(docId);
-  debitUser(userId, cost, `Modification « ${docType.name} » (document #${docId})`);
+  // Débit atomique : check + debit dans la même transaction SQLite.
+  if (!debitUserAtomic(userId, cost, `Modification « ${docType.name} » (document #${docId})`)) {
+    db.prepare('UPDATE documents SET status = \'generated\', updated_at = datetime(\'now\') WHERE id = ?').run(docId);
+    return res.status(402).json({ error: 'Crédits insuffisants. Rechargez votre compte depuis la page Tarifs.' });
+  }
 
   try {
     const formatVariant = resolveFormatVariant(docType.id, doc.country, doc.region, 'generic');

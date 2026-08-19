@@ -140,14 +140,14 @@ La couche d'acceptation : base de **formats institutionnels par pays** (gabarits
 
 - **Spec** : `docs/superpower/specs/SPEC-securite-confidentialite.md` (49 contrôles, 6 critiques).
 - **Plan** : `docs/superpower/plans/PLAN-securite-confidentialite.md` (3 phases, milestones M0→M6, 11 tests).
-- **Statut : PLAN RÉDIGÉ — PAS ENCORE IMPLÉMENTÉ** (branche `feature/securite-rgpd` à créer).
+- **Statut Phase 1 : IMPLÉMENTÉ** (branche `feature/securite-rgpd`) :
 - **Phase 1 — Critiques** (avant MVP public, 2-3 jours) :
-  - M1 : Rate limiting global (`express-rate-limit`) — login 5/15min, register 3/60min, global 100/15min.
-  - M2 : Chiffrement des clés sensibles en DB (`services/crypto.ts`, AES-256-GCM) — `providers.api_key`, `settings.smtp_pass`, `settings.kpay_password`, `settings.kpay_webhook_secret`.
-  - M3 : Endpoints RGPD — `DELETE /api/user/account` (suppression complète) + `GET /api/user/export` (export JSON).
-  - M4 : Atomicité débit crédits — `debitUserAtomic()` fusionne check + debit dans une seule transaction SQLite.
-  - M5 : Script `verifySecurity.ts` (11/11).
-  - M6 : Documentation AGENT.md + ROADMAP.md.
+  - **M1** : Rate limiting global (`middleware/rateLimit.ts`, `express-rate-limit`) — global 100/15min/IP, login 5/15min/IP, register 3/60min/IP. Intégré dans `index.ts`.
+  - **M2** : Chiffrement des clés sensibles en DB (`services/crypto.ts`, AES-256-GCM lazy key) — `providers.api_key`, `settings.smtp_pass`, `settings.kpay_password`, `settings.kpay_webhook_secret`. Transparent (valeur non chiffrée = pas de déchiffrement). Intégré dans `services/settings.ts` et `routes/admin.ts`.
+  - **M3** : Endpoints RGPD (`routes/user.ts`) — `DELETE /api/user/account` (suppression complète en transaction, cascade) + `GET /api/user/export` (JSON structuré : user, profile, documents, transactions, payments).
+  - **M4** : Atomicité débit crédits — `debitUserAtomic()` dans `services/credits.ts` fusionne check + debit dans une seule transaction SQLite. Utilisé par `routes/documents.ts` (generate + rework).
+  - **M5** : Script `verifySecurity.ts` (20/20) — crypto (5 cas), debit atomic (4 assertions), chiffrement settings (4 assertions), RGPD export (3 assertions), RGPD suppression (4 assertions).
+  - **M6** : Documentation AGENT.md + ROADMAP.md.
 - **Phase 2 — Pré-production** (1 semaine) : JWT → cookie HttpOnly, audit logging (`audit_logs`), timeout appels IA, rétention données, documentation DPA.
 - **Phase 3 — Hardening** (2 semaines) : SQLCipher ou chiffrement disque, structured logging (pino), pentest externe.
 - **Décisions clés** : chiffrement applicatif AES-256-GCM (pas KMS externe), hard delete RGPD (pas soft delete), backward-compatible (pas de migration destructrice).

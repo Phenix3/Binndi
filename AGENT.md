@@ -102,7 +102,7 @@ Tables : `users`, `providers`, `agents`, `document_types`, `documents`, `credit_
 
 ### Pipeline de génération (`services/generator.ts`)
 
-1. Vérification des crédits (`hasSufficientCredits`) puis débit (`debitUser`).
+1. Vérification des crédits puis débit atomique (`debitUserAtomic` — check + debit dans une seule transaction SQLite).
 2. Statut passé à `generating`, appel de `runAgentPipeline` :
    - **writer** (obligatoire) reçoit `system_prompt` du type + données utilisateur + contexte géographique ;
    - **localizer** (si pays renseigné, différent du writer) adapte ;
@@ -210,6 +210,38 @@ Formats : `markdown`, `html` (convertisseur maison), `docx` (lib `docx`), `pdf` 
 - **Admin** : settings `kpay_enabled`, `payment_mode`, `kpay_api_key`, `kpay_username`, `kpay_password`, `kpay_retailer_id`, `kpay_webhook_secret`, `kpay_default_provider` — configurables dans AdminSettings.
 - **Frontend** : `PaymentModal` (sélection provider, saisie téléphone), `PaymentWaiting` (polling 3s, timeout 5 min), intégration dans `Pricing.tsx`.
 - **Vérifications** : `npx tsx scripts/verifyPayment.ts` (32 cas, sans clé K-PAY).
+
+### Rate limiting (`middleware/rateLimit.ts`)
+
+Protection contre le brute-force et le spam via `express-rate-limit` :
+
+- **Global** (`globalLimiter`) : 100 requêtes / 15 min par IP — appliqué à toutes les routes dans `index.ts`.
+- **Login** (`authLimiter`) : 5 tentatives / 15 min par IP — monté AVANT les routes auth sur `/api/auth/login`.
+- **Register** (`registerLimiter`) : 3 comptes / heure par IP — monté sur `/api/auth/register`.
+- **Payments initiate** : rate limiting dédié dans `routes/payments.ts` (5/min par user, en mémoire).
+
+### Chiffrement des clés sensibles (`services/crypto.ts`)
+
+AES-256-GCM applicatif pour protéger les données sensibles au repos :
+
+- **Clé** : variable d'environnement `DATA_ENCRYPTION_KEY` (hex, 32 bytes). Si absente (dev mode), pas de chiffrement — les valeurs passent telles quelles.
+- **Format** : `enc:iv:ciphertext:tag` (hex). Préfixe `enc:` détecté par `isEncrypted()`.
+- **Backward-compat** : `decrypt()` retourne la valeur telle quelle si elle ne commence pas par `enc:` — pas de migration destructrice nécessaire.
+- **Colonnes chiffrées** : `providers.api_key`, `settings.smtp_pass`, `settings.kpay_password`, `settings.kpay_webhook_secret`.
+- **Intégration** : `services/settings.ts` chiffre/déchiffre automatiquement les `SENSITIVE_KEYS`. `routes/admin.ts` chiffre `api_key` à l'écriture providers.
+
+### Endpoints RGPD (`routes/user.ts`)
+
+Droits fondamentaux des utilisateurs (RGPD art. 17 et 20) :
+
+- **`DELETE /api/user/account`** (`requireAuth`) : suppression complète et irréversible en transaction SQLite — documents + versions (CASCADE), transactions, payment_orders, notifications, rework_refusals, deliveries, puis le compte. Action journalisée `[rgpd] account_deleted`.
+- **`GET /api/user/export`** (`requireAuth`) : export JSON structuré contenant user (sans password_hash), profile, documents, transactions, payments. Téléchargé comme fichier `afrodocs-export-{id}-{ts}.json`.
+
+### Atomicité débit crédits (`services/credits.ts`)
+
+`debitUserAtomic(userId, amount, description): boolean` fusionne `hasSufficientCredits()` et `debitUser()` dans une **seule transaction SQLite** — élimine la race condition TOCTOU entre le check et le debit. Retourne `true` si succès, `false` si solde insuffisant (aucun effet de bord). Utilisé par `routes/documents.ts` pour la génération et la modification.
+
+- Vérifications : `npx tsx scripts/verifySecurity.ts` (20 cas : crypto, debitAtomic, chiffrement settings, RGPD).
 
 ## Structure du frontend (`frontend/src/`)
 

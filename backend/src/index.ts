@@ -10,11 +10,13 @@ import catalogRoutes from './routes/catalog.js';
 import documentRoutes from './routes/documents.js';
 import creditRoutes from './routes/credits.js';
 import paymentRoutes from './routes/payments.js';
+import userGdprRoutes from './routes/user.js';
 import userRoutes from './routes/users.js';
 import adminRoutes from './routes/admin.js';
 import { sweepGraceExpirations } from './services/notifications.js';
 import { sweepAcceptanceReminders } from './services/acceptance.js';
 import { expirePendingPayments } from './services/payment.js';
+import { globalLimiter, authLimiter, registerLimiter } from './middleware/rateLimit.js';
 
 // Validation de la configuration (secrets) avant tout effet de bord :
 // en production, JWT_SECRET de développement ou PORT invalide → exit 1.
@@ -72,16 +74,22 @@ app.use(helmet());
 app.use(cors({ origin: config.frontendOrigin === '*' ? true : config.frontendOrigin.split(','), credentials: true }));
 app.use(express.json({ limit: '2mb' }));
 
+// Rate limiting global (100 req / 15 min / IP)
+app.use(globalLimiter);
+
 app.get('/api/health', (_req, res) => {
   const users = (db.prepare('SELECT COUNT(*) as c FROM users').get() as { c: number }).c;
   res.json({ ok: true, name: 'AfroDocs API', users, time: new Date().toISOString() });
 });
 
+app.use('/api/auth/login', authLimiter);
+app.use('/api/auth/register', registerLimiter);
 app.use('/api/auth', authRoutes);
 app.use('/api', catalogRoutes);
 app.use('/api/documents', documentRoutes);
 app.use('/api/credits', creditRoutes);
 app.use('/api/payments', paymentRoutes);
+app.use('/api/user', userGdprRoutes);
 app.use('/api/admin/users', userRoutes);
 app.use('/api/admin', adminRoutes);
 
