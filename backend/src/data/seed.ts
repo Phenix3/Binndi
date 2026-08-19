@@ -71,6 +71,16 @@ export function seed() {
     // Keep country/region catalog in sync with code (informational table)
     db.prepare('INSERT INTO settings (key, value) VALUES (?,?)').run('region_count', String(REGIONS.length));
     db.prepare('INSERT INTO settings (key, value) VALUES (?,?)').run('country_count', String(COUNTRIES.length));
+
+    // Paiement K-PAY (Approche A)
+    db.prepare('INSERT INTO settings (key, value) VALUES (?,?)').run('payment_mode', 'sandbox');
+    db.prepare('INSERT INTO settings (key, value) VALUES (?,?)').run('kpay_enabled', '0');
+    db.prepare('INSERT INTO settings (key, value) VALUES (?,?)').run('kpay_api_key', '');
+    db.prepare('INSERT INTO settings (key, value) VALUES (?,?)').run('kpay_username', '');
+    db.prepare('INSERT INTO settings (key, value) VALUES (?,?)').run('kpay_password', '');
+    db.prepare('INSERT INTO settings (key, value) VALUES (?,?)').run('kpay_retailer_id', '');
+    db.prepare('INSERT INTO settings (key, value) VALUES (?,?)').run('kpay_webhook_secret', '');
+    db.prepare('INSERT INTO settings (key, value) VALUES (?,?)').run('kpay_default_provider', 'auto');
   }
 
   const currencyCount = (db.prepare('SELECT COUNT(*) as c FROM currencies').get() as { c: number }).c;

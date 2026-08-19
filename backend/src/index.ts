@@ -9,10 +9,12 @@ import authRoutes from './routes/auth.js';
 import catalogRoutes from './routes/catalog.js';
 import documentRoutes from './routes/documents.js';
 import creditRoutes from './routes/credits.js';
+import paymentRoutes from './routes/payments.js';
 import userRoutes from './routes/users.js';
 import adminRoutes from './routes/admin.js';
 import { sweepGraceExpirations } from './services/notifications.js';
 import { sweepAcceptanceReminders } from './services/acceptance.js';
+import { expirePendingPayments } from './services/payment.js';
 
 // Validation de la configuration (secrets) avant tout effet de bord :
 // en production, JWT_SECRET de développement ou PORT invalide → exit 1.
@@ -51,6 +53,20 @@ function runReminderSweep() {
 runReminderSweep();
 setInterval(runReminderSweep, REMINDER_SWEEP_INTERVAL_MS);
 
+// Balayage des paiements en attente expirés : annule les paiements > 15 min.
+// Au démarrage puis toutes les 5 minutes.
+const PAYMENT_EXPIRE_INTERVAL_MS = 5 * 60 * 1000;
+function runPaymentExpire() {
+  try {
+    const expired = expirePendingPayments();
+    if (expired > 0) console.log(`[payment] ${expired} paiement(s) en attente expiré(s).`);
+  } catch (err) {
+    console.error('[payment] Échec du balayage des paiements :', err instanceof Error ? err.message : err);
+  }
+}
+runPaymentExpire();
+setInterval(runPaymentExpire, PAYMENT_EXPIRE_INTERVAL_MS);
+
 const app = express();
 app.use(helmet());
 app.use(cors({ origin: config.frontendOrigin === '*' ? true : config.frontendOrigin.split(','), credentials: true }));
@@ -65,6 +81,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api', catalogRoutes);
 app.use('/api/documents', documentRoutes);
 app.use('/api/credits', creditRoutes);
+app.use('/api/payments', paymentRoutes);
 app.use('/api/admin/users', userRoutes);
 app.use('/api/admin', adminRoutes);
 

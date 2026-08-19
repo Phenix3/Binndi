@@ -228,6 +228,35 @@ CREATE TABLE IF NOT EXISTS variant_suggestions (
 );
 
 CREATE INDEX IF NOT EXISTS idx_variant_suggestions_variant ON variant_suggestions(variant_id);
+
+-- Paiements réels (Approche A - K-PAY) : chaque achat de crédits via Mobile Money/carté.
+CREATE TABLE IF NOT EXISTS payment_orders (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  package_id INTEGER NOT NULL,
+  kpay_payment_id TEXT UNIQUE,
+  kpay_tid TEXT,
+  kpay_retailer_id TEXT,
+  amount REAL NOT NULL,
+  currency TEXT NOT NULL,
+  phone_number TEXT,
+  customer_name TEXT,
+  status TEXT NOT NULL DEFAULT 'pending'
+    CHECK (status IN ('pending', 'processing', 'succeeded', 'failed', 'cancelled')),
+  webhook_received_at TEXT,
+  webhook_payload TEXT,
+  metadata TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  paid_at TEXT,
+  FOREIGN KEY (user_id) REFERENCES users(id),
+  FOREIGN KEY (package_id) REFERENCES credit_packages(id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_payment_orders_kpay_id ON payment_orders(kpay_payment_id);
+CREATE INDEX IF NOT EXISTS idx_payment_orders_user ON payment_orders(user_id);
+CREATE INDEX IF NOT EXISTS idx_payment_orders_status ON payment_orders(status);
+CREATE INDEX IF NOT EXISTS idx_payment_orders_created ON payment_orders(created_at);
 `);
 
 function columnExists(table: string, column: string): boolean {
