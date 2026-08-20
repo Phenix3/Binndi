@@ -26,6 +26,7 @@ import {
   RotateCcw,
   CalendarClock,
   ClipboardCheck,
+  Share2,
 } from 'lucide-react';
 import { api, downloadFile } from '../lib/api';
 import { useToast } from '../components/ui/Toast';
@@ -287,6 +288,21 @@ export default function DocumentView() {
   const canSurvey = (doc.status === 'delivered' || doc.status === 'renewed') && delivery !== null;
   const docLabel = doc.name || doc.title;
 
+  // Partage WhatsApp : Web Share API (mobile) ou fallback wa.me (desktop).
+  const shareWhatsApp = async () => {
+    const text = `${docLabel}\n${doc.content?.slice(0, 500) ?? ''}`;
+    const url = `${window.location.origin}/documents/${doc.id}`;
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: docLabel, text, url });
+      } catch {
+        // annulé par l'utilisateur
+      }
+    } else {
+      window.open(`https://wa.me/?text=${encodeURIComponent(`${text}\n${url}`)}`, '_blank');
+    }
+  };
+
   const statusChip = {
     generated: { label: t('docview.statusGenerated'), cls: 'bg-forest-100 text-forest-700', icon: <CheckCircle2 size={14} /> },
     draft: { label: t('docview.statusDraft'), cls: 'bg-sand-200 text-ink/60', icon: <Clock3 size={14} /> },
@@ -479,6 +495,10 @@ export default function DocumentView() {
               >
                 <Download size={15} />
                 Markdown
+              </Button>
+              <Button variant="ghost" size="sm" onClick={shareWhatsApp}>
+                <Share2 size={15} />
+                WhatsApp
               </Button>
             </>
           ) : (

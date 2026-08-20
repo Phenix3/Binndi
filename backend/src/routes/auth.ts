@@ -2,7 +2,7 @@ import { Router, type Request, type Response } from 'express';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { db } from '../db.js';
-import { signToken, requireAuth, optionalAuth, COOKIE_NAME } from '../middleware/auth.js';
+import { signToken, requireAuth, optionalAuth, ACCESS_COOKIE, REFRESH_COOKIE, createRefreshToken, rotateRefreshToken, revokeAllRefreshTokens } from '../middleware/auth.js';
 import { getSetting, getSettings } from '../services/settings.js';
 import { creditUser } from '../services/credits.js';
 import { getUserProfile, saveUserProfile, PROFILE_FIELDS } from '../services/profile.js';
@@ -16,16 +16,39 @@ const registerSchema = z.object({
   password: z.string().min(8, 'Le mot de passe doit contenir au moins 8 caractères').max(128),
 });
 
-const COOKIE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 jours
+const ACCESS_MAX_AGE_MS = 15 * 60 * 1000;        // 15 minutes
+const REFRESH_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // 30 jours
 
-function setTokenCookie(res: Response, token: string): void {
-  res.cookie(COOKIE_NAME, token, {
+function setAccessCookie(res: Response, token: string): void {
+  res.cookie(ACCESS_COOKIE, token, {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',
     sameSite: 'strict',
-    maxAge: COOKIE_MAX_AGE_MS,
+    maxAge: ACCESS_MAX_AGE_MS,
     path: '/',
   });
+}
+
+function setRefreshCookie(res: Response, token: string): void {
+  res.cookie(REFRESH_COOKIE, token, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'strict',
+    maxAge: REFRESH_MAX_AGE_MS,
+    path: '/',
+  });
+}
+
+function clearAuthCookies(res: Response): void {
+  res.clearCookie(ACCESS_COOKIE, { path: '/' });
+  res.clearCookie(REFRESH_COOKIE, { path: '/' });
+}
+
+function issueTokens(res: Response, userId: number, role: string, tokenVersion: number): void {
+  const accessToken = signToken({ userId, role: role as 'admin' | 'user', tokenVersion });
+  const refreshToken = createRefreshToken(userId);
+  setAccessCookie(res, accessToken);
+  setRefreshCookie(res, refreshToken);
 }
 
 router.post('/register', (req: Request, res: Response) => {
@@ -55,35 +78,68 @@ router.post('/register', (req: Request, res: Response) => {
     return userId;
   })();
 
-  // Lire la version de session nouvellement créée (valeur par défaut = 1).
   const row = db.prepare('SELECT token_version FROM users WHERE id = ?').get(info) as { token_version: number };
-  const token = signToken({ userId: info, role: 'user', tokenVersion: row.token_version });
-  setTokenCookie(res, token);
-  // C1 sécurité : le token JWT n'est JAMAIS retourné dans le body — il est géré
-  // uniquement par le cookie HttpOnly (non lisible par JavaScript).
+  issueTokens(res, info, 'user', row.token_version);
   const user = db.prepare('SELECT id, email, name, role, credits, is_active, created_at, profile FROM users WHERE id = ?').get(info) as User;
   return res.status(201).json({ user: safe(user) });
 });
+
+const MAX_FAILED_ATTEMPTS = 5;
+const LOCKOUT_MINUTES = 15;
 
 router.post('/login', (req: Request, res: Response) => {
   const { email, password } = req.body ?? {};
   if (typeof email !== 'string' || typeof password !== 'string') {
     return res.status(400).json({ error: 'Email et mot de passe requis' });
   }
-  const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email.toLowerCase()) as User | undefined;
+  const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email.toLowerCase()) as (User & { failed_login_attempts: number; locked_until: string | null }) | undefined;
   if (!user || !bcrypt.compareSync(password, user.password_hash)) {
+    // H5 : incrémenter le compteur de tentatives échouées.
+    if (user) {
+      const attempts = (user.failed_login_attempts ?? 0) + 1;
+      if (attempts >= MAX_FAILED_ATTEMPTS) {
+        const lockUntil = new Date(Date.now() + LOCKOUT_MINUTES * 60 * 1000).toISOString();
+        db.prepare('UPDATE users SET failed_login_attempts = ?, locked_until = ? WHERE id = ?').run(attempts, lockUntil, user.id);
+      } else {
+        db.prepare('UPDATE users SET failed_login_attempts = ? WHERE id = ?').run(attempts, user.id);
+      }
+    }
     return res.status(401).json({ error: 'Identifiants incorrects' });
+  }
+  // H5 : vérifier si le compte est verrouillé.
+  if (user.locked_until && new Date(user.locked_until) > new Date()) {
+    const remaining = Math.ceil((new Date(user.locked_until).getTime() - Date.now()) / 60000);
+    return res.status(423).json({ error: `Compte temporairement verrouillé. Réessayez dans ${remaining} minute${remaining > 1 ? 's' : ''}.` });
   }
   if (!user.is_active) return res.status(403).json({ error: 'Compte désactivé. Contactez un administrateur.' });
 
-  db.prepare('UPDATE users SET last_login_at = datetime(\'now\') WHERE id = ?').run(user.id);
-  // Lire la version de session courante pour l'inclure dans le JWT.
+  // H5 : réinitialiser le compteur de tentatives échouées au login réussi.
+  db.prepare("UPDATE users SET last_login_at = datetime('now'), failed_login_attempts = 0, locked_until = NULL WHERE id = ?").run(user.id);
   const row = db.prepare('SELECT token_version FROM users WHERE id = ?').get(user.id) as { token_version: number };
-  const token = signToken({ userId: user.id, role: user.role, tokenVersion: row.token_version });
-  setTokenCookie(res, token);
-  // C1 sécurité : le token JWT n'est JAMAIS retourné dans le body — il est géré
-  // uniquement par le cookie HttpOnly (non lisible par JavaScript).
+  issueTokens(res, user.id, user.role, row.token_version);
   return res.json({ user: safe(user) });
+});
+
+// H6 : endpoint de refresh — valide le refresh token, rotate, émet de nouveaux tokens.
+router.post('/refresh', (req: Request, res: Response) => {
+  const refreshCookie = (req as unknown as { cookies?: Record<string, string> }).cookies?.afrodocs_refresh;
+  if (!refreshCookie) {
+    return res.status(401).json({ error: 'Refresh token manquant' });
+  }
+  const result = rotateRefreshToken(refreshCookie);
+  if (!result) {
+    clearAuthCookies(res);
+    return res.status(401).json({ error: 'Refresh token invalide ou expiré' });
+  }
+  const user = db.prepare('SELECT id, role, is_active, token_version FROM users WHERE id = ?').get(result.userId) as
+    | { id: number; role: string; is_active: number; token_version: number }
+    | undefined;
+  if (!user || !user.is_active) {
+    clearAuthCookies(res);
+    return res.status(401).json({ error: 'Compte désactivé ou introuvable' });
+  }
+  issueTokens(res, user.id, user.role, user.token_version);
+  res.json({ ok: true });
 });
 
 router.get('/me', requireAuth, (req: Request, res: Response) => {
@@ -106,8 +162,10 @@ router.put('/profile', requireAuth, (req: Request, res: Response) => {
   res.json({ profile });
 });
 
-router.post('/logout', (_req: Request, res: Response) => {
-  res.clearCookie(COOKIE_NAME, { path: '/' });
+router.post('/logout', requireAuth, (req: Request, res: Response) => {
+  const { userId } = req as Request & { userId: number };
+  revokeAllRefreshTokens(userId);
+  clearAuthCookies(res);
   res.json({ ok: true });
 });
 

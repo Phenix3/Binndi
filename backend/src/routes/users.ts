@@ -57,10 +57,19 @@ router.post('/', (req: Request, res: Response) => {
 
 router.patch('/:id', (req: Request, res: Response) => {
   const id = Number(req.params.id);
+  const { userId: adminId } = req as Request & { userId: number };
   const user = db.prepare('SELECT id, name, email, is_active FROM users WHERE id = ?').get(id) as
     | { id: number; name: string; email: string; is_active: number }
     | undefined;
   if (!user) return res.status(404).json({ error: 'Utilisateur introuvable' });
+
+  // H7 sécurité : un admin ne peut pas modifier son propre rôle, statut ou mot de passe.
+  if (id === adminId) {
+    const body = req.body ?? {};
+    if ('role' in body || 'is_active' in body || 'password' in body) {
+      return res.status(403).json({ error: 'Vous ne pouvez pas modifier votre propre rôle, statut ou mot de passe.' });
+    }
+  }
 
   const parsed = z
     .object({
@@ -143,7 +152,7 @@ router.patch('/:id', (req: Request, res: Response) => {
   }
 
   // Audit logging (Phase 2) : trace structurée des actions critiques admin.
-  const adminId = (req as Request & { userId: number }).userId;
+  // adminId déjà extrait plus haut pour la garde H7.
   const ip = extractIp(req);
   if (parsed.data.is_active === false && user.is_active === 1) {
     logAudit({ userId: adminId, action: 'user.block', targetType: 'user', targetId: id,

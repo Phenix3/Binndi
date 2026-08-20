@@ -1,0 +1,25 @@
+{
+  "name": "AfroDocs — Documents administratifs par IA",
+  "short_name": "AfroDocs",
+  "description": "Générez vos documents administratifs par IA, adaptés aux réalités de l'Afrique.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FEFCF3",
+  "theme_color": "#1B6B3A",
+  "orientation": "portrait-primary",
+  "scope": "/",
+  "icons": [
+    {
+      "src": "/icons/icon-192.svg",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon-512.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

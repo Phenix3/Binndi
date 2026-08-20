@@ -323,6 +323,14 @@ if (!columnExists('users', 'token_version')) {
   db.exec(`ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1`);
 }
 
+// H5 sécurité : verrouillage de compte après tentatives échouées.
+if (!columnExists('users', 'failed_login_attempts')) {
+  db.exec(`ALTER TABLE users ADD COLUMN failed_login_attempts INTEGER NOT NULL DEFAULT 0`);
+}
+if (!columnExists('users', 'locked_until')) {
+  db.exec(`ALTER TABLE users ADD COLUMN locked_until TEXT`);
+}
+
 // Conformité documentaire : score et variant de format appliqués à la dernière génération/modification.
 if (!columnExists('documents', 'conformity_score')) {
   db.exec(`ALTER TABLE documents ADD COLUMN conformity_score REAL`);
@@ -372,4 +380,19 @@ CREATE TABLE IF NOT EXISTS document_versions (
   FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_doc_versions_document ON document_versions(document_id, version);
+`);
+
+// H6 sécurité : refresh tokens pour rotation des sessions.
+// Access token (cookie) : 15 min. Refresh token (cookie séparé) : 30 jours, rotation à chaque usage.
+db.exec(`
+CREATE TABLE IF NOT EXISTS refresh_tokens (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_refresh_tokens_user ON refresh_tokens(user_id);
+CREATE INDEX IF NOT EXISTS idx_refresh_tokens_hash ON refresh_tokens(token_hash);
 `);

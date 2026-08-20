@@ -96,6 +96,11 @@ runRetention();
 setInterval(runRetention, RETENTION_SWEEP_INTERVAL_MS);
 
 const app = express();
+// H4 sécurité : trust proxy quand derrière un reverse proxy (Nginx/Caddy) —
+// permet extractIp() de lire X-Forwarded-For correctement.
+if (config.nodeEnv === 'production') {
+  app.set('trust proxy', 1); // fait confiance au premier hop
+}
 app.use(helmet());
 app.use(cors({ origin: config.frontendOrigin === '*' ? true : config.frontendOrigin.split(','), credentials: true }));
 app.use(express.json({ limit: '2mb' }));

@@ -44,9 +44,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     loadPublicConfig();
-    // Phase 2 cookie HttpOnly : on tente toujours /api/auth/me au montage.
-    // Le cookie HttpOnly est envoyé automatiquement par le navigateur (credentials: 'include').
-    refreshUser().finally(() => setLoading(false));
+    // H6 : au montage, tenter un refresh (rotation) puis /api/auth/me pour restaurer la session.
+    (async () => {
+      try {
+        const refreshRes = await fetch('/api/auth/refresh', { method: 'POST', credentials: 'include' });
+        if (refreshRes.ok) {
+          await refreshUser();
+        } else {
+          setUser(null);
+          setSettings(null);
+        }
+      } catch {
+        setUser(null);
+        setSettings(null);
+      }
+    })().finally(() => setLoading(false));
   }, [loadPublicConfig, refreshUser]);
 
   useEffect(() => {

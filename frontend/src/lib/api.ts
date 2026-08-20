@@ -1,9 +1,11 @@
 /**
- * API client — auth par cookie HttpOnly (Phase 2 + C1 sécurité).
+ * API client — auth par cookie HttpOnly avec refresh token (H6 sécurité).
  *
- * Le cookie `afrodocs_token` est envoyé automatiquement par le navigateur
- * grâce à `credentials: 'include'`. Aucun token n'est stocké en JavaScript
- * (ni localStorage, ni variable) — élimine le risque de vol XSS.
+ * Les cookies `afrodocs_access` (15 min) et `afrodocs_refresh` (30 j) sont envoyés
+ * automatiquement par le navigateur grâce à `credentials: 'include'`.
+ * Aucun token n'est stocké en JavaScript — élimine le risque de vol XSS.
+ *
+ * Sur 401, le client tente un refresh (rotation) puis relance la requête originale.
  */
 
 export class ApiError extends Error {
@@ -14,20 +16,39 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+/** Éviter les refresh concurrents : un seul refresh à la fois. */
+let refreshPromise: Promise<boolean> | null = null;
+
+async function tryRefresh(): Promise<boolean> {
+  if (refreshPromise) return refreshPromise;
+  refreshPromise = (async () => {
+    try {
+      const res = await fetch('/api/auth/refresh', { method: 'POST', credentials: 'include' });
+      return res.ok;
+    } catch {
+      return false;
+    } finally {
+      refreshPromise = null;
+    }
+  })();
+  return refreshPromise;
+}
+
+async function request<T>(path: string, options: RequestInit = {}, _retried = false): Promise<T> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...(options.headers as Record<string, string>),
   };
-  // Plus de Bearer header — auth 100% cookie HttpOnly.
-  // Le cookie est envoyé automatiquement grâce à credentials: 'include'.
 
   const res = await fetch(path, { ...options, headers, credentials: 'include' });
 
-  if (res.status === 401) {
-    if (!path.includes('/auth/login')) {
-      window.dispatchEvent(new CustomEvent('afrodocs:unauthorized'));
+  // H6 : sur 401 (hors login/refresh), tenter un refresh puis relancer.
+  if (res.status === 401 && !_retried && !path.includes('/auth/login') && !path.includes('/auth/refresh')) {
+    const refreshed = await tryRefresh();
+    if (refreshed) {
+      return request<T>(path, options, true);
     }
+    window.dispatchEvent(new CustomEvent('afrodocs:unauthorized'));
   }
 
   if (res.status === 204) return undefined as T;
