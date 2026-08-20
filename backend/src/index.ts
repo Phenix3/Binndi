@@ -19,7 +19,7 @@ import { sweepGraceExpirations } from './services/notifications.js';
 import { sweepAcceptanceReminders } from './services/acceptance.js';
 import { expirePendingPayments } from './services/payment.js';
 import { runRetentionSweep } from './services/retention.js';
-import { globalLimiter, authLimiter, registerLimiter } from './middleware/rateLimit.js';
+import { globalLimiter, authLimiter, registerLimiter, adminLimiter } from './middleware/rateLimit.js';
 
 const log = logger.child({ module: 'startup' });
 
@@ -117,8 +117,8 @@ app.use('/api/documents', documentRoutes);
 app.use('/api/credits', creditRoutes);
 app.use('/api/payments', paymentRoutes);
 app.use('/api/user', userGdprRoutes);
-app.use('/api/admin/users', userRoutes);
-app.use('/api/admin', adminRoutes);
+app.use('/api/admin/users', adminLimiter, userRoutes);
+app.use('/api/admin', adminLimiter, adminRoutes);
 
 app.use((req, res) => {
   res.status(404).json({ error: `Route introuvable : ${req.method} ${req.path}` });

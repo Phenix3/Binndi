@@ -3,6 +3,9 @@ import Anthropic from '@anthropic-ai/sdk';
 import { db } from '../db.js';
 import type { Provider } from '../types.js';
 import { getSetting } from './settings.js';
+import { createChildLogger } from './logger.js';
+
+const log = createChildLogger('ai');
 
 export class AiError extends Error {
   status = 502;
@@ -95,8 +98,17 @@ export async function generateText(provider: Provider, opts: GenerateOptions): P
         `Le fournisseur IA \u00ab ${provider.name} \u00bb a d\u00e9pass\u00e9 le d\u00e9lai de ${AI_TIMEOUT_MS / 1000}s.`
       );
     }
-    const message = err instanceof Error ? err.message : String(err);
-    throw new AiError(`Erreur du fournisseur IA \u00ab ${provider.name} \u00bb (${model}) : ${message.slice(0, 500)}`);
+    // H2 sécurité : ne jamais exposer le message brut du provider (il peut contenir
+    // des URLs internes, des fragments de clé API, des détails d'infrastructure).
+    const raw = err instanceof Error ? err.message : String(err);
+    const sanitized = raw
+      .replace(/https?:\/\/[^\s"']+/g, '[url]')        // URLs
+      .replace(/sk-[a-zA-Z0-9_-]+/g, '[key]')            // OpenAI keys
+      .replace(/key-[a-zA-Z0-9_-]+/g, '[key]')           // Anthropic keys
+      .replace(/\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/g, '[ip]') // IPs
+      .slice(0, 200);
+    log.error({ provider: provider.name, model, err: sanitized }, 'AI provider error.');
+    throw new AiError(`Erreur du fournisseur IA (\u00ab ${provider.name} \u00bb). Réessayez ou changez de modèle.`);
   } finally {
     clearTimeout(timeout);
   }

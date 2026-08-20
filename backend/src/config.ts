@@ -53,8 +53,11 @@ export function assertSafeConfig(): void {
   if (!process.env.DATA_ENCRYPTION_KEY) {
     errors.push('DATA_ENCRYPTION_KEY doit être définie en production (AES-256-GCM, clé hex 64 caractères).');
   }
+  if (!process.env.ADMIN_EMAIL) {
+    errors.push('ADMIN_EMAIL doit être défini en production (pas de valeur par défaut autorisée).');
+  }
   if (!process.env.ADMIN_PASSWORD || process.env.ADMIN_PASSWORD === DEV_ADMIN_PASSWORD) {
-    warnings.push(`ADMIN_PASSWORD utilise encore la valeur de développement (« ${DEV_ADMIN_PASSWORD} »).`);
+    errors.push('ADMIN_PASSWORD doit être défini via variable d\'environnement en production (pas de valeur par défaut autorisée).');
   }
   if (!process.env.FRONTEND_ORIGIN || process.env.FRONTEND_ORIGIN === '*') {
     warnings.push('FRONTEND_ORIGIN est absent ou « * » — CORS ouvert à toutes les origines.');

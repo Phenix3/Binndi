@@ -288,8 +288,13 @@ router.post('/:id/generate', requireAuth, async (req: Request, res: Response) =>
     const message = err instanceof Error ? err.message : String(err);
     db.prepare('UPDATE documents SET status = \'error\', error = ?, updated_at = datetime(\'now\') WHERE id = ?').run(message, docId);
     refundUser(userId, cost, `Remboursement suite à l'échec de génération « ${docType.name} » (document #${docId})`);
+    // H2 sécurité : ne jamais exposer le message brut de l'erreur IA au client
+    // (il peut contenir des URLs, fragments de clé API, détails d'infrastructure).
     const status = (err as { status?: number }).status ?? 500;
-    res.status(status).json({ error: message });
+    const safeMsg = status >= 500
+      ? 'Erreur interne lors de la génération. Réessayez ou changez de modèle.'
+      : message;
+    res.status(status).json({ error: safeMsg });
   }
 });
 
@@ -379,8 +384,12 @@ router.post('/:id/rework', requireAuth, async (req: Request, res: Response) => {
     const message = err instanceof Error ? err.message : String(err);
     db.prepare('UPDATE documents SET status = \'error\', error = ?, updated_at = datetime(\'now\') WHERE id = ?').run(message, docId);
     refundUser(userId, cost, `Remboursement suite à l'échec de modification « ${docType.name} » (document #${docId})`);
+    // H2 sécurité : ne jamais exposer le message brut de l'erreur IA au client.
     const status = (err as { status?: number }).status ?? 500;
-    res.status(status).json({ error: message });
+    const safeMsg = status >= 500
+      ? 'Erreur interne lors de la modification. Réessayez ou changez de modèle.'
+      : message;
+    res.status(status).json({ error: safeMsg });
   }
 });
 
