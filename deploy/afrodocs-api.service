@@ -1,0 +1,35 @@
+[Unit]
+Description=AfroDocs API — générateur de documents administratifs par IA
+After=network.target
+Documentation=file:///opt/afrodocs/ROADMAP.md
+
+[Service]
+Type=simple
+User=afrodocs
+Group=afrodocs
+WorkingDirectory=/opt/afrodocs/backend
+EnvironmentFile=/etc/afrodocs/.env
+ExecStart=/usr/bin/node dist/index.js
+Restart=always
+RestartSec=5
+StartLimitBurst=5
+StartLimitIntervalSec=60
+
+# Sécurité
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/opt/afrodocs/backend/data
+PrivateTmp=yes
+
+# Ressources
+MemoryMax=512M
+CPUQuota=80%
+
+# Logs
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=afrodocs-api
+
+[Install]
+WantedBy=multi-user.target

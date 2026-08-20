@@ -1,0 +1,50 @@
+# AfroDocs — Configuration Caddy (alternative à Nginx)
+# Avantage : TLS automatique via Let's Encrypt, config beaucoup plus simple.
+# Usage : caddy start --config /etc/caddy/Caddyfile
+
+afrodocs.africa {
+    # --- Frontend SPA ---
+    root * /opt/afrodocs/frontend/dist
+
+    # Assets statiques (cache agressif)
+    @assets path /assets/*
+    header @assets Cache-Control "public, max-age=31536000, immutable"
+
+    # Service Worker (jamais mis en cache)
+    @sw path /sw.js
+    header @sw Cache-Control "no-cache, no-store, must-revalidate"
+
+    # SPA fallback
+    try_files {path} {path}/ /index.html
+
+    # --- API proxy ---
+    handle /api/* {
+        reverse_proxy localhost:3001 {
+            transport http {
+                read_buffer 16k
+            }
+            # Timeout pour appels IA (60s)
+            transport http {
+                dial_timeout 10s
+                response_header_timeout 90s
+            }
+        }
+    }
+
+    # --- Sécurité ---
+    header {
+        X-Frame-Options "SAMEORIGIN"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        -Server
+    }
+
+    # --- Compression ---
+    encode gzip zstd
+
+    # --- Logs ---
+    log {
+        output file /var/log/caddy/afrodocs.log
+        format json
+    }
+}
