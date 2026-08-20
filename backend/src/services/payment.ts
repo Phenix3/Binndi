@@ -206,7 +206,8 @@ export function verifyKpaySignature(
  */
 export function generateRefId(userId: number): string {
   const timestamp = Date.now();
-  const random = Math.random().toString(36).substring(2, 8);
+  // C4 sécurité : crypto.randomUUID() au lieu de Math.random() pour des IDs uniques et non prévisibles.
+  const random = crypto.randomUUID().replace(/-/g, '').substring(0, 8);
   return `AFD${userId}${timestamp}${random}`.toUpperCase();
 }
 
@@ -368,12 +369,15 @@ export async function handleKpayWebhook(
 ): Promise<{ handled: boolean; orderId: number }> {
   const settings = getKpaySettings();
 
-  // Verify signature if webhook secret is configured
-  if (settings.webhookSecret) {
-    if (!verifyKpaySignature(payload, signature, settings.webhookSecret)) {
-      log.warn('Webhook signature invalide.');
-      throw new Error('Signature invalide');
-    }
+  // C3 sécurité : la signature webhook est OBLIGATOIRE.
+  // Si le secret n'est pas configuré, on rejette le webhook (évite la fraude).
+  if (!settings.webhookSecret) {
+    log.error('Webhook rejeté : kpay_webhook_secret non configuré.');
+    throw new Error('Webhook non traité : signature non configurée côté serveur');
+  }
+  if (!verifyKpaySignature(payload, signature, settings.webhookSecret)) {
+    log.warn({ refid: JSON.parse(payload).refid }, 'Webhook signature invalide.');
+    throw new Error('Signature invalide');
   }
 
   const data = JSON.parse(payload) as KpayWebhookPayload;

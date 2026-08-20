@@ -317,6 +317,12 @@ if (!columnExists('users', 'rework_grace_count')) {
   db.exec(`ALTER TABLE users ADD COLUMN rework_grace_count INTEGER NOT NULL DEFAULT 0`);
 }
 
+// Version de session (C2 sécurité) : incrémentée à chaque blocage ou changement de mot de passe.
+// Le JWT contient token_version ; une différence avec la DB invalide la session immédiatement.
+if (!columnExists('users', 'token_version')) {
+  db.exec(`ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1`);
+}
+
 // Conformité documentaire : score et variant de format appliqués à la dernière génération/modification.
 if (!columnExists('documents', 'conformity_score')) {
   db.exec(`ALTER TABLE documents ADD COLUMN conformity_score REAL`);

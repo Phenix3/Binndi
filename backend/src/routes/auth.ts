@@ -55,10 +55,14 @@ router.post('/register', (req: Request, res: Response) => {
     return userId;
   })();
 
-  const token = signToken({ userId: info, role: 'user' });
+  // Lire la version de session nouvellement créée (valeur par défaut = 1).
+  const row = db.prepare('SELECT token_version FROM users WHERE id = ?').get(info) as { token_version: number };
+  const token = signToken({ userId: info, role: 'user', tokenVersion: row.token_version });
   setTokenCookie(res, token);
+  // C1 sécurité : le token JWT n'est JAMAIS retourné dans le body — il est géré
+  // uniquement par le cookie HttpOnly (non lisible par JavaScript).
   const user = db.prepare('SELECT id, email, name, role, credits, is_active, created_at, profile FROM users WHERE id = ?').get(info) as User;
-  return res.status(201).json({ token, user: safe(user) });
+  return res.status(201).json({ user: safe(user) });
 });
 
 router.post('/login', (req: Request, res: Response) => {
@@ -73,9 +77,13 @@ router.post('/login', (req: Request, res: Response) => {
   if (!user.is_active) return res.status(403).json({ error: 'Compte désactivé. Contactez un administrateur.' });
 
   db.prepare('UPDATE users SET last_login_at = datetime(\'now\') WHERE id = ?').run(user.id);
-  const token = signToken({ userId: user.id, role: user.role });
+  // Lire la version de session courante pour l'inclure dans le JWT.
+  const row = db.prepare('SELECT token_version FROM users WHERE id = ?').get(user.id) as { token_version: number };
+  const token = signToken({ userId: user.id, role: user.role, tokenVersion: row.token_version });
   setTokenCookie(res, token);
-  return res.json({ token, user: safe(user) });
+  // C1 sécurité : le token JWT n'est JAMAIS retourné dans le body — il est géré
+  // uniquement par le cookie HttpOnly (non lisible par JavaScript).
+  return res.json({ user: safe(user) });
 });
 
 router.get('/me', requireAuth, (req: Request, res: Response) => {

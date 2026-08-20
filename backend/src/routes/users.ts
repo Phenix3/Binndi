@@ -2,7 +2,7 @@ import { Router, type Request, type Response } from 'express';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { db } from '../db.js';
-import { requireAuth, requireAdmin } from '../middleware/auth.js';
+import { requireAuth, requireAdmin, invalidateUserSessions } from '../middleware/auth.js';
 import { creditUser, debitUser } from '../services/credits.js';
 import { getSetting } from '../services/settings.js';
 import { sendAccountBlockedEmail, sendAccountReactivatedEmail } from '../services/mailer.js';
@@ -77,6 +77,9 @@ router.patch('/:id', (req: Request, res: Response) => {
 
   const updates: string[] = [];
   const values: unknown[] = [];
+  // C2 sécurité : trace des actions nécessitant invalidation de session.
+  let invalidateOnBlock = false;
+  let invalidateOnPassword = false;
 
   if (parsed.data.name !== undefined) {
     updates.push('name = ?');
@@ -101,11 +104,15 @@ router.patch('/:id', (req: Request, res: Response) => {
       // Motif personnalisable (page « Refus du harness ») ou motif par défaut.
       updates.push('block_reason = ?');
       values.push(parsed.data.block_reason?.trim() || 'Blocage manuel par un administrateur');
+      // C2 : invalidation de session si blocage
+      if (user.is_active === 1) invalidateOnBlock = true;
     }
   }
   if (parsed.data.password !== undefined) {
     updates.push('password_hash = ?');
     values.push(bcrypt.hashSync(parsed.data.password, 10));
+    // C2 : invalidation de session si changement de mot de passe
+    invalidateOnPassword = true;
   }
   if (parsed.data.credits !== undefined) {
     if (parsed.data.credits_op === 'add') {
@@ -128,6 +135,11 @@ router.patch('/:id', (req: Request, res: Response) => {
 
   if (updates.length > 0) {
     db.prepare(`UPDATE users SET ${updates.join(', ')} WHERE id = ?`).run(...values, id);
+  }
+
+  // C2 sécurité : invalider les sessions après l'écriture en base.
+  if (invalidateOnBlock || invalidateOnPassword) {
+    invalidateUserSessions(id);
   }
 
   // Audit logging (Phase 2) : trace structurée des actions critiques admin.

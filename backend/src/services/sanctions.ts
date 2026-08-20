@@ -23,6 +23,7 @@ import { getSetting } from './settings.js';
 import { sendAccountBlockedEmail, sendAccountWarningEmail, buildAdminUserWarnedMail } from './mailer.js';
 import { notifyAdmins } from './notifications.js';
 import { createChildLogger } from './logger.js';
+import { invalidateUserSessions } from '../middleware/auth.js';
 
 const log = createChildLogger('sanctions');
 
@@ -150,6 +151,8 @@ function doBlock(userId: number, siteName: string, userName: string, userEmail: 
     )
     .run('Refus répétés du harness de modification (seuil atteint)', userId);
   if (res.changes <= 0) return false;
+  // C2 sécurité : invalider toutes les sessions du compte automatiquement bloqué.
+  invalidateUserSessions(userId);
   sendAccountBlockedEmail({ userName, userEmail, siteName }).catch((mailErr) => {
     log.error({ err: mailErr }, 'Échec de l\'envoi de l\'e-mail de blocage.');
   });

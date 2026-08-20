@@ -48,6 +48,11 @@ export function assertSafeConfig(): void {
   if (!process.env.JWT_SECRET || process.env.JWT_SECRET === DEV_JWT_SECRET) {
     errors.push(`JWT_SECRET doit être défini et différent de la valeur de développement (« ${DEV_JWT_SECRET} »).`);
   }
+  // C5 sécurité : la clé de chiffrement des données sensibles (clés API, SMTP, K-PAY)
+  // est OBLIGATOIRE en production pour éviter le stockage en clair dans SQLite.
+  if (!process.env.DATA_ENCRYPTION_KEY) {
+    errors.push('DATA_ENCRYPTION_KEY doit être définie en production (AES-256-GCM, clé hex 64 caractères).');
+  }
   if (!process.env.ADMIN_PASSWORD || process.env.ADMIN_PASSWORD === DEV_ADMIN_PASSWORD) {
     warnings.push(`ADMIN_PASSWORD utilise encore la valeur de développement (« ${DEV_ADMIN_PASSWORD} »).`);
   }

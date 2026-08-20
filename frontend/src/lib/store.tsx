@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { api, setToken } from './api';
+import { api } from './api';
 import type { PublicConfig, Settings, User } from './types';
 
 interface AuthState {
@@ -46,8 +46,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     loadPublicConfig();
     // Phase 2 cookie HttpOnly : on tente toujours /api/auth/me au montage.
     // Le cookie HttpOnly est envoyé automatiquement par le navigateur (credentials: 'include').
-    // Si un token localStorage existe encore (backward-compat 30j), il est envoyé en header.
-    // Si aucun des deux n'est présent, /api/auth/me renvoie 401 → user reste null.
     refreshUser().finally(() => setLoading(false));
   }, [loadPublicConfig, refreshUser]);
 
@@ -61,24 +59,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const login = useCallback(async (email: string, password: string) => {
-    const data = await api.post<{ token: string; user: User }>('/api/auth/login', { email, password });
-    // backward-compat 30j : on continue de stocker le token en localStorage
-    // pour les anciennes sessions. Le backend set aussi le cookie HttpOnly.
-    setToken(data.token);
+    // C1 sécurité : le backend ne retourne plus de token dans le body.
+    // Le cookie HttpOnly est automatiquement setté par Set-Cookie.
+    const data = await api.post<{ user: User }>('/api/auth/login', { email, password });
     setUser(data.user);
     loadPublicConfig();
     return data.user;
   }, [loadPublicConfig]);
 
   const register = useCallback(async (email: string, name: string, password: string) => {
-    const data = await api.post<{ token: string; user: User }>('/api/auth/register', { email, name, password });
-    setToken(data.token);
+    const data = await api.post<{ user: User }>('/api/auth/register', { email, name, password });
     setUser(data.user);
     return data.user;
   }, []);
 
   const logout = useCallback(() => {
-    setToken(null);
     setUser(null);
     setSettings(null);
     // Le cookie HttpOnly est géré côté serveur. On fait un appel pour le clear.
