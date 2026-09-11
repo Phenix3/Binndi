@@ -34,16 +34,25 @@ function check(cond: boolean, label: string) {
 // Setup: create test fixtures
 // ──────────────────────────────────────────────────────────────────
 
-// Ensure settings exist for payment
-const settingCount = (db.prepare("SELECT COUNT(*) as c FROM settings WHERE key LIKE 'kpay_%'").get() as { c: number }).c;
-if (settingCount === 0) {
-  db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('kpay_enabled', '1')").run();
-  db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('payment_mode', 'sandbox')").run();
-  db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('kpay_api_key', 'test_key')").run();
-  db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('kpay_username', 'test_user')").run();
-  db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('kpay_password', 'test_pass')").run();
-  db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('kpay_retailer_id', 'retailer_123')").run();
-}
+// Secret webhook utilisé pour signer les payloads des cas 14-15 (C3 : signature OBLIGATOIRE).
+const TEST_WEBHOOK_SECRET = 'test_webhook_secret_verify_payment';
+
+// Ensure settings exist for payment. INSERT OR IGNORE = jamais de clobber d'une
+// config réelle (ex. base de dev) ; sur une base neuve (CI), les valeurs de test
+// sont posées — y compris kpay_webhook_secret, absent du seed (chaîne vide).
+db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('kpay_enabled', '1')").run();
+db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('payment_mode', 'sandbox')").run();
+db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('kpay_api_key', 'test_key')").run();
+db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('kpay_username', 'test_user')").run();
+db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('kpay_password', 'test_pass')").run();
+db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('kpay_retailer_id', 'retailer_123')").run();
+db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('kpay_webhook_secret', ?)").run(TEST_WEBHOOK_SECRET);
+
+// Le secret de test DOIT être celui-ci pour signer les cas 14-15 : on sauvegarde la
+// valeur éventuellement configurée (chiffrement AES transparent — la chaîne `enc:...`
+// round-trige telle quelle) et on la restaure dans le cleanup final.
+const prevWebhookSecret = (db.prepare("SELECT value FROM settings WHERE key = 'kpay_webhook_secret'").get() as { value: string } | undefined)?.value ?? null;
+db.prepare("UPDATE settings SET value = ? WHERE key = 'kpay_webhook_secret'").run(TEST_WEBHOOK_SECRET);
 
 // Ensure test user exists
 const testUser = db.prepare("SELECT id FROM users WHERE email = 'test-payment@example.com'").get() as { id: number } | undefined;
@@ -210,7 +219,9 @@ console.log('— Cas 14 : webhook succeeded → crédit —');
     statusdesc: 'Successfully processed transaction.',
   });
 
-  const result = await handleKpayWebhook(webhookPayload, '');
+  // C3 : signature HMAC obligatoire — on signe avec le secret de test.
+  const signature = crypto.createHmac('sha256', TEST_WEBHOOK_SECRET).update(webhookPayload).digest('hex');
+  const result = await handleKpayWebhook(webhookPayload, signature);
 
   check(result.handled === true, 'handled true');
   check(result.orderId === orderId, `orderId ${orderId} (got ${result.orderId})`);
@@ -255,7 +266,9 @@ console.log('— Cas 15 : webhook failed → pas de crédit —');
     statusmsg: 'Not enough funds',
   });
 
-  const result = await handleKpayWebhook(webhookPayload, '');
+  // C3 : signature HMAC obligatoire — on signe avec le secret de test.
+  const signature = crypto.createHmac('sha256', TEST_WEBHOOK_SECRET).update(webhookPayload).digest('hex');
+  const result = await handleKpayWebhook(webhookPayload, signature);
 
   check(result.handled === true, 'handled true');
 
@@ -290,6 +303,13 @@ db.prepare("DELETE FROM payment_orders WHERE user_id = ?").run(testUserId);
 db.prepare("DELETE FROM transactions WHERE user_id = ? AND description LIKE '%Test Package%'").run(testUserId);
 db.prepare("DELETE FROM users WHERE email = 'test-payment@example.com'").run();
 db.prepare("DELETE FROM credit_packages WHERE name = 'Test Package'").run();
+
+// Restaurer le secret webhook d'origine (ligne créée par ce run si absente avant).
+if (prevWebhookSecret === null) {
+  db.prepare("DELETE FROM settings WHERE key = 'kpay_webhook_secret'").run();
+} else {
+  db.prepare("UPDATE settings SET value = ? WHERE key = 'kpay_webhook_secret'").run(prevWebhookSecret);
+}
 
 // ──────────────────────────────────────────────────────────────────
 // Results
