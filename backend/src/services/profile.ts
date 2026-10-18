@@ -1,4 +1,6 @@
 import { db } from '../db.js';
+import { users } from '../schema.js';
+import { eq } from 'drizzle-orm';
 import type { DocumentType } from '../types.js';
 
 /**
@@ -27,11 +29,11 @@ export const PROFILE_FIELDS: { name: string; label: string }[] = [
 
 export const PROFILE_KEYS = new Set(PROFILE_FIELDS.map((f) => f.name));
 
-export function getUserProfile(userId: number): Record<string, string> {
-  const row = db.prepare('SELECT profile FROM users WHERE id = ?').get(userId) as { profile: string } | undefined;
-  if (!row) return {};
+export async function getUserProfile(userId: number): Promise<Record<string, string>> {
+  const row = await db.select({ profile: users.profile }).from(users).where(eq(users.id, userId)).limit(1);
+  if (!row[0]) return {};
   try {
-    const parsed = JSON.parse(row.profile);
+    const parsed = JSON.parse(row[0].profile ?? '{}');
     if (parsed && typeof parsed === 'object') return parsed;
   } catch {
     /* ignore */
@@ -39,21 +41,21 @@ export function getUserProfile(userId: number): Record<string, string> {
   return {};
 }
 
-export function saveUserProfile(userId: number, data: Record<string, unknown>): Record<string, string> {
-  const current = getUserProfile(userId);
+export async function saveUserProfile(userId: number, data: Record<string, unknown>): Promise<Record<string, string>> {
+  const current = await getUserProfile(userId);
   for (const [key, value] of Object.entries(data)) {
     if (!PROFILE_KEYS.has(key)) continue;
     const v = String(value ?? '').trim();
     if (v) current[key] = v;
     else delete current[key];
   }
-  db.prepare('UPDATE users SET profile = ? WHERE id = ?').run(JSON.stringify(current), userId);
+  await db.update(users).set({ profile: current }).where(eq(users.id, userId));
   return current;
 }
 
 /** Enregistre automatiquement les champs personnels remplis dans un document. */
-export function mergeProfileFromDocument(userId: number, docType: DocumentType, data: Record<string, unknown>): Record<string, string> {
-  const current = getUserProfile(userId);
+export async function mergeProfileFromDocument(userId: number, docType: DocumentType, data: Record<string, unknown>): Promise<Record<string, string>> {
+  const current = await getUserProfile(userId);
   let changed = false;
   for (const field of docType.fields) {
     if (!PROFILE_KEYS.has(field.name)) continue;
@@ -66,6 +68,6 @@ export function mergeProfileFromDocument(userId: number, docType: DocumentType, 
       changed = true;
     }
   }
-  if (changed) db.prepare('UPDATE users SET profile = ? WHERE id = ?').run(JSON.stringify(current), userId);
+  if (changed) await db.update(users).set({ profile: current }).where(eq(users.id, userId));
   return current;
 }

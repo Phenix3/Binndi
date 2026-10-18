@@ -25,19 +25,19 @@ export interface MailConfig {
   from: string;
 }
 
-export function getMailConfig(): MailConfig {
+export async function getMailConfig(): Promise<MailConfig> {
   return {
-    enabled: getSetting('mail_enabled') === '1',
-    host: getSetting('smtp_host') ?? '',
-    port: Number(getSetting('smtp_port') ?? 587),
-    user: getSetting('smtp_user') ?? '',
-    pass: getSetting('smtp_pass') ?? '',
-    from: getSetting('smtp_from') ?? '',
+    enabled: (await getSetting('mail_enabled')) === '1',
+    host: (await getSetting('smtp_host')) ?? '',
+    port: Number((await getSetting('smtp_port')) ?? 587),
+    user: (await getSetting('smtp_user')) ?? '',
+    pass: (await getSetting('smtp_pass')) ?? '',
+    from: (await getSetting('smtp_from')) ?? '',
   };
 }
 
-export function isMailConfigured(): boolean {
-  const cfg = getMailConfig();
+export async function isMailConfigured(): Promise<boolean> {
+  const cfg = await getMailConfig();
   return cfg.enabled && cfg.host.trim() !== '' && cfg.from.trim() !== '';
 }
 
@@ -52,8 +52,8 @@ export async function sendMail(opts: {
   text: string;
   html?: string;
 }): Promise<SentMail> {
-  const cfg = getMailConfig();
-  if (!isMailConfigured()) {
+  const cfg = await getMailConfig();
+  if (!await isMailConfigured()) {
     log.debug({ to: opts.to, subject: opts.subject }, '[mail:dev] E-mail non configuré, journalisé en console.');
     return { sent: false, channel: 'console' };
   }

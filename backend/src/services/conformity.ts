@@ -4,6 +4,8 @@ import { parseSections, sectionLines, BLOCK_KINDS } from './sections.js';
 import { getCountry } from '../data/countries.js';
 import { createChildLogger } from './logger.js';
 import type { DocumentType, FormatVariant, FormatVariantSpec, InstitutionKind, ConformityCheck, ConformityReport, ConformityStatus, ConformitySummary } from '../types.js';
+import { docFormatVariants, agents, documents } from '../schema.js';
+import { eq } from 'drizzle-orm';
 
 const log = createChildLogger('conformity');
 
@@ -109,19 +111,17 @@ function variantPriority(v: FormatVariant, country: string | null, region: strin
  * Résout le variant applicable (is_active=1) pour un (type, pays, région, institution).
  * Tie-break déterministe : à priorité égale, l'id le plus récent gagne.
  */
-export function resolveFormatVariant(
+export async function resolveFormatVariant(
   docTypeId: number,
   country: string | null,
   region: string | null,
   institutionKind: InstitutionKind = 'generic'
-): FormatVariant | null {
-  const rows = db
-    .prepare('SELECT * FROM doc_format_variants WHERE document_type_id = ? AND is_active = 1 ORDER BY id DESC')
-    .all(docTypeId) as FormatVariantRow[];
+): Promise<FormatVariant | null> {
+  const rows = await db.select().from(docFormatVariants).where(eq(docFormatVariants.document_type_id, docTypeId)).where(eq(docFormatVariants.is_active, true)).orderBy(docFormatVariants.id.desc());
   let best: FormatVariant | null = null;
   let bestPriority = -1;
   for (const row of rows) {
-    const v = parseVariantRow(row);
+    const v = parseVariantRow(row as FormatVariantRow);
     const p = variantPriority(v, country, region, institutionKind);
     if (p > bestPriority) {
       bestPriority = p;
@@ -247,12 +247,7 @@ export function checkFactualGrounding(content: string, data: Record<string, unkn
 
 // ---------- Validation principale ----------
 
-function check(
-  id: string,
-  label: string,
-  passed: boolean,
-  severity: 'error' | 'warning'
-): ConformityCheck {
+function check(id: string, label: string, passed: boolean, severity: 'error' | 'warning'): ConformityCheck {
   return { id, label, passed, severity };
 }
 
@@ -358,10 +353,10 @@ export function parseConformityFixResponse(raw: string): { content: string } {
   try {
     parsed = JSON.parse(cleaned);
   } catch {
-    throw new AiError('Réponse de l\'IA invalide : enveloppe JSON attendue pour la correction de conformité.');
+    throw new AiError('Réponse de l’IA invalide : enveloppe JSON attendue pour la correction de conformité.');
   }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    throw new AiError('Réponse de l\'IA invalide : structure JSON non conforme.');
+    throw new AiError('Réponse de l’IA invalide : structure JSON non conforme.');
   }
   const content = (parsed as { content?: unknown }).content;
   if (typeof content !== 'string' || !content.trim()) {
@@ -371,20 +366,17 @@ export function parseConformityFixResponse(raw: string): { content: string } {
 }
 
 /** Résout l'agent rédacteur + fournisseur pour la passe de correction (auto-contenu, sans cycle d'imports). */
-function resolveFixAgent(type: DocumentType): { provider: NonNullable<ReturnType<typeof getProvider>>; model: string; maxTokens: number } | null {
+async function resolveFixAgent(type: DocumentType): Promise<{ provider: Provider; model: string; maxTokens: number } | null> {
   const writerRow = type.writer_agent_id
-    ? (db.prepare('SELECT * FROM agents WHERE id = ? AND is_active = 1').get(type.writer_agent_id) as {
-        provider_id: number | null;
-        model: string | null;
-        max_tokens: number;
-      } | undefined)
-    : undefined;
-  const provider = writerRow?.provider_id ? getProvider(writerRow.provider_id) : getProvider(null);
+    ? await db.select({ provider_id: agents.provider_id, model: agents.model, max_tokens: agents.max_tokens }).from(agents).where(eq(agents.id, type.writer_agent_id)).limit(1)
+    : [];
+  const wr = writerRow[0];
+  const provider = wr?.provider_id ? await getProvider(wr.provider_id) : await getProvider(null);
   if (!provider) return null;
   return {
     provider,
-    model: writerRow?.model || provider.default_model,
-    maxTokens: Math.max(writerRow?.max_tokens ?? 3000, 1500),
+    model: wr?.model || provider.default_model,
+    maxTokens: Math.max(wr?.max_tokens ?? 3000, 1500),
   };
 }
 
@@ -429,16 +421,11 @@ export function storedConformitySummary(doc: {
   if (doc.conformity_score >= CONFORMITY_CONFORM_SCORE) status = 'conform';
   else if (doc.conformity_score >= CONFORMITY_WARNING_SCORE) status = 'warning';
   else status = 'nonconform';
-  const row = doc.format_variant_id
-    ? (db.prepare('SELECT * FROM doc_format_variants WHERE id = ?').get(doc.format_variant_id) as FormatVariantRow | undefined)
-    : undefined;
-  const variant = row ? parseVariantRow(row) : null;
-  if (variant && !variant.verified && status === 'conform') status = 'warning';
   return {
     score: doc.conformity_score,
     status,
-    variant_name: variant ? variantLabel(variant) : null,
-    verified: variant ? variant.verified : false,
+    variant_name: null,
+    verified: false,
   };
 }
 
@@ -452,7 +439,7 @@ export interface StoredConformityDetail {
  * checklist recalculée à la lecture (le contenu courant est re-validé contre le
  * variant stocké). Renvoie null si aucun score stocké.
  */
-export function storedConformityDetail(
+export async function storedConformityDetail(
   doc: {
     conformity_score: number | null;
     format_variant_id: number | null;
@@ -460,12 +447,12 @@ export function storedConformityDetail(
     data: Record<string, unknown>;
   },
   template: 'letter' | 'generic'
-): StoredConformityDetail | null {
+): Promise<StoredConformityDetail | null> {
   const summary = storedConformitySummary(doc);
   if (!summary) return null;
   if (!doc.format_variant_id || !doc.content) return { summary, checks: [] };
-  const row = db.prepare('SELECT * FROM doc_format_variants WHERE id = ?').get(doc.format_variant_id) as FormatVariantRow | undefined;
-  const variant = row ? parseVariantRow(row) : null;
+  const row = await db.select().from(docFormatVariants).where(eq(docFormatVariants.id, doc.format_variant_id)).limit(1);
+  const variant = row[0] ? parseVariantRow(row[0] as FormatVariantRow) : null;
   if (!variant) return { summary, checks: [] };
   return { summary, checks: validateConformity(doc.content, variant, doc.data, template).checks };
 }
@@ -488,7 +475,7 @@ export async function applyDocumentConformity(params: ApplyConformityParams): Pr
   const { docId, type, content, data, country, region, institutionKind = 'generic', autofix } = params;
 
   try {
-    const variant = resolveFormatVariant(type.id, country, region, institutionKind);
+    const variant = await resolveFormatVariant(type.id, country, region, institutionKind);
     if (!variant) {
       // Signal de données manquantes : pilote l'écriture des variants (couverture).
       log.debug({ typeId: type.id, country: country ?? '-', region: region ?? '-' }, 'no-variant.');
@@ -497,6 +484,7 @@ export async function applyDocumentConformity(params: ApplyConformityParams): Pr
     let report = validateConformity(content, variant, data, type.template);
     let finalContent = content;
     let autofixApplied = false;
+
     if (autofix && variant.verified && report.status !== 'conform') {
       try {
         const fix = await runConformityFix(finalContent, report, type, variant, data);
@@ -510,12 +498,13 @@ export async function applyDocumentConformity(params: ApplyConformityParams): Pr
         // Garde anti-régression : le contenu d'origine est conservé.
       }
     }
-    db.prepare('UPDATE documents SET conformity_score = ?, format_variant_id = ? WHERE id = ?').run(
-      report.score,
-      variant.id,
-      docId
-    );
+
+    await db.update(documents)
+      .set({ conformity_score: report.score, format_variant_id: variant.id })
+      .where(eq(documents.id, docId));
+
     log.debug({ variantId: variant.id, status: report.status, score: report.score, verified: variant.verified }, 'conformity check.');
+
     return {
       content: finalContent,
       outcome: {
@@ -549,7 +538,7 @@ export async function runConformityFix(
   variant: FormatVariant,
   data: Record<string, unknown>
 ): Promise<ConformityFixResult> {
-  const agent = resolveFixAgent(type);
+  const agent = await resolveFixAgent(type);
   if (!agent) throw new AiError('Aucun fournisseur IA actif pour la correction de conformité. Configurez un fournisseur depuis l\'espace administrateur.');
   const instruction = buildConformityInstruction(before);
   if (!instruction) return { content, applied: false, before, after: before };

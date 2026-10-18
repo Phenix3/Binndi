@@ -1,8 +1,9 @@
 import { Router, type Request, type Response } from 'express';
-import { db } from '../db.js';
 import { COUNTRIES, REGIONS } from '../data/countries.js';
 import { getSettings, getSetting, getCurrency } from '../services/settings.js';
 import { requireAuth } from '../middleware/auth.js';
+import { documentTypes, agents, providers, creditPackages, documents, users } from '../schema.js';
+import { eq, desc, sql, and } from 'drizzle-orm';
 
 const router = Router();
 
@@ -10,11 +11,11 @@ router.get('/regions', (_req: Request, res: Response) => {
   res.json({ regions: REGIONS });
 });
 
-router.get('/countries', (_req: Request, res: Response) => {
-  const withCurrency = COUNTRIES.map((c) => ({
+router.get('/countries', async (_req: Request, res: Response) => {
+  const withCurrency = await Promise.all(COUNTRIES.map(async (c) => ({
     ...c,
-    currency: getCurrency(c.currency_code),
-  }));
+    currency: await getCurrency(c.currency_code),
+  })));
   const byRegion = (code: string) => withCurrency.filter((c) => c.region === code);
   res.json({
     countries: withCurrency,
@@ -22,74 +23,95 @@ router.get('/countries', (_req: Request, res: Response) => {
   });
 });
 
-router.get('/document-types', (_req: Request, res: Response) => {
-  const rows = db
-    .prepare(
-      `SELECT id, name, slug, description, category, icon, regions, countries, credits_cost, fields, language, is_active
-       FROM document_types WHERE is_active = 1 ORDER BY category, name`
-    )
-    .all() as Record<string, unknown>[];
+router.get('/document-types', async (_req: Request, res: Response) => {
+  const rows = await db.select({
+    id: documentTypes.id,
+    name: documentTypes.name,
+    slug: documentTypes.slug,
+    description: documentTypes.description,
+    category: documentTypes.category,
+    icon: documentTypes.icon,
+    regions: documentTypes.regions,
+    countries: documentTypes.countries,
+    credits_cost: documentTypes.credits_cost,
+    fields: documentTypes.fields,
+    language: documentTypes.language,
+    is_active: documentTypes.is_active,
+  }).from(documentTypes).where(eq(documentTypes.is_active, true)).orderBy(documentTypes.category, documentTypes.name);
   const list = rows.map((r) => ({
     ...r,
-    regions: JSON.parse(r.regions as string),
-    countries: JSON.parse(r.countries as string),
-    fields: JSON.parse(r.fields as string),
+    regions: typeof r.regions === 'string' ? JSON.parse(r.regions) : r.regions,
+    countries: typeof r.countries === 'string' ? JSON.parse(r.countries) : r.countries,
+    fields: typeof r.fields === 'string' ? JSON.parse(r.fields) : r.fields,
   }));
   res.json({ document_types: list });
 });
 
-router.get('/agents', (_req: Request, res: Response) => {
-  const rows = db
-    .prepare(
-      `SELECT a.id, a.name, a.slug, a.description, a.role, a.temperature, a.max_tokens, a.model,
-              p.id as provider_id, p.name as provider_name, p.type as provider_type
-       FROM agents a LEFT JOIN providers p ON p.id = a.provider_id
-       WHERE a.is_active = 1 ORDER BY a.id`
-    )
-    .all();
+router.get('/agents', async (_req: Request, res: Response) => {
+  const rows = await db.select({
+    id: agents.id,
+    name: agents.name,
+    slug: agents.slug,
+    description: agents.description,
+    role: agents.role,
+    temperature: agents.temperature,
+    max_tokens: agents.max_tokens,
+    model: agents.model,
+    provider_id: providers.id,
+    provider_name: providers.name,
+    provider_type: providers.type,
+  }).from(agents).leftJoin(providers, eq(providers.id, agents.provider_id)).where(eq(agents.is_active, true)).orderBy(agents.id);
   res.json({ agents: rows });
 });
 
-router.get('/packages', (_req: Request, res: Response) => {
-  const rows = db.prepare('SELECT * FROM credit_packages WHERE is_active = 1 ORDER BY credits ASC').all();
+router.get('/packages', async (_req: Request, res: Response) => {
+  const rows = await db.select().from(creditPackages).where(eq(creditPackages.is_active, true)).orderBy(creditPackages.credits);
   res.json({ packages: rows });
 });
 
-router.get('/pricing', (_req: Request, res: Response) => {
-  const settings = getSettings();
-  const base = getSetting('pricing_tiers');
+router.get('/pricing', async (_req: Request, res: Response) => {
+  const settings = await getSettings();
+  const base = await getSetting('pricing_tiers');
+  const packages = await db.select().from(creditPackages).where(eq(creditPackages.is_active, true)).orderBy(creditPackages.credits);
   res.json({
     currency: settings.currency,
     currency_info: settings.currency_info,
     pricing_tiers: settings.pricing_tiers,
     pricing_tiers_raw: base,
-    packages: db.prepare('SELECT * FROM credit_packages WHERE is_active = 1 ORDER BY credits ASC').all(),
+    packages,
   });
 });
 
-router.get('/dashboard', requireAuth, (req: Request, res: Response) => {
+router.get('/dashboard', requireAuth, async (req: Request, res: Response) => {
   const { userId } = req as Request & { userId: number };
-  const documents = db
-    .prepare(
-      `SELECT d.*, dt.name as type_name, dt.icon as type_icon FROM documents d
-       LEFT JOIN document_types dt ON dt.id = d.document_type_id
-       WHERE d.user_id = ? ORDER BY d.id DESC LIMIT 8`
-    )
-    .all(userId);
-  const countRow = db
-    .prepare('SELECT COUNT(*) as total, SUM(CASE WHEN status = \'generated\' THEN 1 ELSE 0 END) as generated FROM documents WHERE user_id = ?')
-    .get(userId) as { total: number; generated: number };
-  const creditsSpent = db
-    .prepare('SELECT COALESCE(SUM(credits_charged), 0) as spent FROM documents WHERE user_id = ? AND status = \'generated\'')
-    .get(userId) as { spent: number };
-  const user = db.prepare('SELECT credits FROM users WHERE id = ?').get(userId) as { credits: number } | undefined;
+  const docs = await db.select({
+    id: documents.id,
+    title: documents.title,
+    name: documents.name,
+    status: documents.status,
+    created_at: documents.created_at,
+    type_name: documentTypes.name,
+    type_icon: documentTypes.icon,
+  }).from(documents).leftJoin(documentTypes, eq(documentTypes.id, documents.document_type_id)).where(eq(documents.user_id, userId)).orderBy(desc(documents.id)).limit(8);
+
+  const countRow = await db.select({
+    total: sql<number>`COUNT(*)`.mapWith(Number),
+    generated: sql<number>`SUM(CASE WHEN status = 'generated' THEN 1 ELSE 0 END)`.mapWith(Number),
+  }).from(documents).where(eq(documents.user_id, userId));
+
+  const creditsSpent = await db.select({
+    spent: sql<number>`COALESCE(SUM(credits_charged), 0)`.mapWith(Number),
+  }).from(documents).where(and(eq(documents.user_id, userId), eq(documents.status, 'generated')));
+
+  const user = await db.select({ credits: users.credits }).from(users).where(eq(users.id, userId)).limit(1);
+
   res.json({
-    documents,
+    documents: docs,
     stats: {
-      total: countRow.total,
-      generated: countRow.generated,
-      credits_balance: user?.credits ?? 0,
-      credits_spent: creditsSpent.spent,
+      total: countRow[0]?.total ?? 0,
+      generated: countRow[0]?.generated ?? 0,
+      credits_balance: user[0]?.credits ?? 0,
+      credits_spent: creditsSpent[0]?.spent ?? 0,
     },
   });
 });

@@ -7,6 +7,13 @@ import { getSetting, getSettings } from '../services/settings.js';
 import { creditUser } from '../services/credits.js';
 import { getUserProfile, saveUserProfile, PROFILE_FIELDS } from '../services/profile.js';
 import type { User } from '../types.js';
+import { users } from '../schema.js';
+import { eq, sql } from 'drizzle-orm';
+import { crypto } from 'node:crypto';
+import { tenants, tenantUsers, apiKeys } from '../schema.js';
+import { createTenant } from '../tenant/model.js';
+import { addTenantUser } from '../tenant/userModel.js';
+import { isActiveTenant } from '../tenant/model.js';
 
 const router = Router();
 
@@ -51,77 +58,69 @@ function issueTokens(res: Response, userId: number, role: string, tokenVersion: 
   setRefreshCookie(res, refreshToken);
 }
 
-router.post('/register', (req: Request, res: Response) => {
+router.post('/register', async (req: Request, res: Response) => {
   const parsed = registerSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Données invalides' });
   }
   const { email, name, password } = parsed.data;
-  const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(email.toLowerCase());
-  if (existing) return res.status(409).json({ error: 'Un compte existe déjà avec cette adresse e-mail' });
+  const existing = await db.select().from(users).where(eq(users.email, email.toLowerCase())).limit(1);
+  if (existing[0]) return res.status(409).json({ error: 'Un compte existe déjà avec cette adresse e-mail' });
 
   const hash = bcrypt.hashSync(password, 10);
   const bonus = Number(getSetting('registration_bonus_credits')) || 0;
 
-  const info = db.transaction(() => {
-    const result = db
-      .prepare('INSERT INTO users (email, name, password_hash, role, credits, is_active) VALUES (?,?,?,?,?,1)')
-      .run(email.toLowerCase(), name, hash, 'user', bonus);
-    const userId = Number(result.lastInsertRowid);
-    if (bonus > 0) {
-      db.prepare("INSERT INTO transactions (user_id, amount, type, description) VALUES (?,?, 'bonus', ?)").run(
-        userId,
-        bonus,
-        `Crédits de bienvenue (inscription)`
-      );
-    }
-    return userId;
-  })();
+  const insertResult = await db.insert(users).values({ email: email.toLowerCase(), name, password_hash: hash, role: 'user', credits: bonus, is_active: true });
+  const userId = Number(insertResult.insertId || 0);
+  if (bonus > 0) {
+    await db.insert(sql`transactions`).values({ user_id: userId, amount: bonus, type: 'bonus', description: 'Crédits de bienvenue (inscription)' });
+  }
 
-  const row = db.prepare('SELECT token_version FROM users WHERE id = ?').get(info) as { token_version: number };
-  issueTokens(res, info, 'user', row.token_version);
-  const user = db.prepare('SELECT id, email, name, role, credits, is_active, created_at, profile FROM users WHERE id = ?').get(info) as User;
-  return res.status(201).json({ user: safe(user) });
+  const row = await db.select({ token_version: users.token_version }).from(users).where(eq(users.id, userId)).limit(1);
+  issueTokens(res, userId, 'user', row[0]?.token_version ?? 1);
+  const user = await db.select({ id: users.id, email: users.email, name: users.name, role: users.role, credits: users.credits, is_active: users.is_active, created_at: users.created_at, profile: users.profile }).from(users).where(eq(users.id, userId)).limit(1);
+  return res.status(201).json({ user: safe(user[0]) });
 });
 
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCKOUT_MINUTES = 15;
 
-router.post('/login', (req: Request, res: Response) => {
+router.post('/login', async (req: Request, res: Response) => {
   const { email, password } = req.body ?? {};
   if (typeof email !== 'string' || typeof password !== 'string') {
     return res.status(400).json({ error: 'Email et mot de passe requis' });
   }
-  const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email.toLowerCase()) as (User & { failed_login_attempts: number; locked_until: string | null }) | undefined;
-  if (!user || !bcrypt.compareSync(password, user.password_hash)) {
+  const user = await db.select().from(users).where(eq(users.email, email.toLowerCase())).limit(1);
+  const u = user[0] as (User & { failed_login_attempts: number; locked_until: string | null }) | undefined;
+  if (!u || !bcrypt.compareSync(password, u.password_hash)) {
     // H5 : incrémenter le compteur de tentatives échouées.
-    if (user) {
-      const attempts = (user.failed_login_attempts ?? 0) + 1;
+    if (u) {
+      const attempts = (u.failed_login_attempts ?? 0) + 1;
       if (attempts >= MAX_FAILED_ATTEMPTS) {
         const lockUntil = new Date(Date.now() + LOCKOUT_MINUTES * 60 * 1000).toISOString();
-        db.prepare('UPDATE users SET failed_login_attempts = ?, locked_until = ? WHERE id = ?').run(attempts, lockUntil, user.id);
+        await db.update(users).set({ failed_login_attempts: attempts, locked_until: lockUntil }).where(eq(users.id, u.id));
       } else {
-        db.prepare('UPDATE users SET failed_login_attempts = ? WHERE id = ?').run(attempts, user.id);
+        await db.update(users).set({ failed_login_attempts: attempts }).where(eq(users.id, u.id));
       }
     }
     return res.status(401).json({ error: 'Identifiants incorrects' });
   }
   // H5 : vérifier si le compte est verrouillé.
-  if (user.locked_until && new Date(user.locked_until) > new Date()) {
-    const remaining = Math.ceil((new Date(user.locked_until).getTime() - Date.now()) / 60000);
+  if (u.locked_until && new Date(u.locked_until) > new Date()) {
+    const remaining = Math.ceil((new Date(u.locked_until).getTime() - Date.now()) / 60000);
     return res.status(423).json({ error: `Compte temporairement verrouillé. Réessayez dans ${remaining} minute${remaining > 1 ? 's' : ''}.` });
   }
-  if (!user.is_active) return res.status(403).json({ error: 'Compte désactivé. Contactez un administrateur.' });
+  if (!u.is_active) return res.status(403).json({ error: 'Compte désactivé. Contactez un administrateur.' });
 
   // H5 : réinitialiser le compteur de tentatives échouées au login réussi.
-  db.prepare("UPDATE users SET last_login_at = datetime('now'), failed_login_attempts = 0, locked_until = NULL WHERE id = ?").run(user.id);
-  const row = db.prepare('SELECT token_version FROM users WHERE id = ?').get(user.id) as { token_version: number };
-  issueTokens(res, user.id, user.role, row.token_version);
-  return res.json({ user: safe(user) });
+  await db.update(users).set({ last_login_at: new Date().toISOString(), failed_login_attempts: 0, locked_until: null }).where(eq(users.id, u.id));
+  const row = await db.select({ token_version: users.token_version }).from(users).where(eq(users.id, u.id)).limit(1);
+  issueTokens(res, u.id, u.role, row[0]?.token_version ?? 1);
+  return res.json({ user: safe(u) });
 });
 
 // H6 : endpoint de refresh — valide le refresh token, rotate, émet de nouveaux tokens.
-router.post('/refresh', (req: Request, res: Response) => {
+router.post('/refresh', async (req: Request, res: Response) => {
   const refreshCookie = (req as unknown as { cookies?: Record<string, string> }).cookies?.afrodocs_refresh;
   if (!refreshCookie) {
     return res.status(401).json({ error: 'Refresh token manquant' });
@@ -131,42 +130,52 @@ router.post('/refresh', (req: Request, res: Response) => {
     clearAuthCookies(res);
     return res.status(401).json({ error: 'Refresh token invalide ou expiré' });
   }
-  const user = db.prepare('SELECT id, role, is_active, token_version FROM users WHERE id = ?').get(result.userId) as
-    | { id: number; role: string; is_active: number; token_version: number }
-    | undefined;
-  if (!user || !user.is_active) {
+  const user = await db.select({ id: users.id, role: users.role, is_active: users.is_active, token_version: users.token_version }).from(users).where(eq(users.id, result.userId)).limit(1);
+  if (!user[0] || !user[0].is_active) {
     clearAuthCookies(res);
     return res.status(401).json({ error: 'Compte désactivé ou introuvable' });
   }
-  issueTokens(res, user.id, user.role, user.token_version);
+  issueTokens(res, user[0].id, user[0].role, user[0].token_version);
   res.json({ ok: true });
 });
 
-router.get('/me', requireAuth, (req: Request, res: Response) => {
+router.get('/me', requireAuth, async (req: Request, res: Response) => {
   const { userId } = req as Request & { userId: number };
-  const user = db.prepare('SELECT id, email, name, role, credits, is_active, created_at, last_login_at FROM users WHERE id = ?').get(userId) as User | undefined;
-  if (!user) return res.status(404).json({ error: 'Utilisateur introuvable' });
-  return res.json({ user: { ...safe(user), profile: getUserProfile(userId) }, settings: getSettings() });
+  const user = await db.select({ id: users.id, email: users.email, name: users.name, role: users.role, credits: users.credits, is_active: users.is_active, created_at: users.created_at, last_login_at: users.last_login_at }).from(users).where(eq(users.id, userId)).limit(1);
+  if (!user[0]) return res.status(404).json({ error: 'Utilisateur introuvable' });
+  return res.json({ user: { ...safe(user[0]), profile: await getUserProfile(userId) }, settings: await getSettings() });
 });
 
-router.get('/profile', requireAuth, (req: Request, res: Response) => {
+router.get('/profile', requireAuth, async (req: Request, res: Response) => {
   const { userId } = req as Request & { userId: number };
-  res.json({ profile: getUserProfile(userId), fields: PROFILE_FIELDS });
+  res.json({ profile: await getUserProfile(userId), fields: PROFILE_FIELDS });
 });
 
-router.put('/profile', requireAuth, (req: Request, res: Response) => {
+router.put('/profile', requireAuth, async (req: Request, res: Response) => {
   const { userId } = req as Request & { userId: number };
   const parsed = z.object({ data: z.record(z.string().nullable().optional()) }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Données de profil invalides' });
-  const profile = saveUserProfile(userId, parsed.data.data as Record<string, unknown>);
+  const profile = await saveUserProfile(userId, parsed.data.data as Record<string, unknown>);
   res.json({ profile });
 });
 
-router.post('/logout', requireAuth, (req: Request, res: Response) => {
+router.post('/logout', requireAuth, async (req: Request, res: Response) => {
   const { userId } = req as Request & { userId: number };
   revokeAllRefreshTokens(userId);
   clearAuthCookies(res);
   res.json({ ok: true });
+});
+
+router.get('/config', optionalAuth, async (_req: Request, res: Response) => {
+  const settings = await getSettings();
+  return res.json({
+    site_name: settings.site_name,
+    site_tagline: settings.site_tagline,
+    currency: settings.currency,
+    currency_info: settings.currency_info,
+    registration_bonus_credits: settings.registration_bonus_credits,
+    pricing_tiers: settings.pricing_tiers,
+  });
 });
 
 /**
@@ -175,90 +184,75 @@ router.post('/logout', requireAuth, (req: Request, res: Response) => {
  * Retourne une clé API B2B pour ce tenant (en crée une si nécessaire).
  * Authentification par Bearer pour les routes /api/v1.
  */
-router.post('/tenant-login', (req: Request, res: Response) => {
+router.post('/tenant-login', async (req: Request, res: Response) => {
   const { email, password, tenantSlug } = req.body ?? {};
   if (typeof email !== 'string' || typeof password !== 'string' || typeof tenantSlug !== 'string') {
     return res.status(400).json({ error: 'Email, mot de passe et slug du tenant requis' });
   }
 
-  const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email.toLowerCase()) as
-    | (User & { failed_login_attempts: number; locked_until: string | null })
-    | undefined;
-  if (!user || !bcrypt.compareSync(password, user.password_hash)) {
-    if (user) {
-      const attempts = (user.failed_login_attempts ?? 0) + 1;
+  const user = await db.select().from(users).where(eq(users.email, email.toLowerCase())).limit(1);
+  const u = user[0] as (User & { failed_login_attempts: number; locked_until: string | null }) | undefined;
+  if (!u || !bcrypt.compareSync(password, u.password_hash)) {
+    if (u) {
+      const attempts = (u.failed_login_attempts ?? 0) + 1;
       if (attempts >= MAX_FAILED_ATTEMPTS) {
         const lockUntil = new Date(Date.now() + LOCKOUT_MINUTES * 60 * 1000).toISOString();
-        db.prepare('UPDATE users SET failed_login_attempts = ?, locked_until = ? WHERE id = ?').run(attempts, lockUntil, user.id);
+        await db.update(users).set({ failed_login_attempts: attempts, locked_until: lockUntil }).where(eq(users.id, u.id));
       } else {
-        db.prepare('UPDATE users SET failed_login_attempts = ? WHERE id = ?').run(attempts, user.id);
+        await db.update(users).set({ failed_login_attempts: attempts }).where(eq(users.id, u.id));
       }
     }
     return res.status(401).json({ error: 'Identifiants incorrects' });
   }
-  if (user.locked_until && new Date(user.locked_until) > new Date()) {
-    const remaining = Math.ceil((new Date(user.locked_until).getTime() - Date.now()) / 60000);
+  if (u.locked_until && new Date(u.locked_until) > new Date()) {
+    const remaining = Math.ceil((new Date(u.locked_until).getTime() - Date.now()) / 60000);
     return res.status(423).json({ error: `Compte temporairement verrouillé. Réessayez dans ${remaining} minute${remaining > 1 ? 's' : ''}.` });
   }
-  if (!user.is_active) return res.status(403).json({ error: 'Compte désactivé. Contactez un administrateur.' });
+  if (!u.is_active) return res.status(403).json({ error: 'Compte désactivé. Contactez un administrateur.' });
 
   // Vérifier l'appartenance au tenant
-  const tenant = db.prepare('SELECT * FROM tenants WHERE slug = ?').get(tenantSlug.toLowerCase()) as { id: number; name: string; slug: string; status: string } | undefined;
-  if (!tenant) return res.status(404).json({ error: 'Tenant introuvable' });
-  if (!isActiveTenant({ ...tenant, status: tenant.status as any })) {
+  const tenantRow = await db.select({ id: tenants.id, name: tenants.name, slug: tenants.slug, status: tenants.status }).from(tenants).where(eq(tenants.slug, tenantSlug.toLowerCase())).limit(1);
+  const t = tenantRow[0] as { id: number; name: string; slug: string; status: string } | undefined;
+  if (!t) return res.status(404).json({ error: 'Tenant introuvable' });
+  if (!isActiveTenant({ ...t, status: t.status as any })) {
     return res.status(403).json({ error: 'Tenant suspendu. Contactez un administrateur.' });
   }
 
-  const membership = db.prepare('SELECT role FROM tenant_users WHERE tenant_id = ? AND user_id = ?').get(tenant.id, user.id) as { role: string } | undefined;
-  if (!membership) {
+  // Vérifier l'appartenance user-tenant
+  const membershipRow = await db.select({ role: users.role }).from(users).innerJoin(tenantUsers, eq(users.id, tenantUsers.user_id)).where(eq(tenantUsers.tenant_id, t.id)).limit(1);
+  if (!membershipRow[0]) {
     return res.status(403).json({ error: 'Vous n\'êtes pas membre de ce tenant.' });
   }
 
   // Réinitialiser le compteur de tentatives
-  db.prepare("UPDATE users SET last_login_at = datetime('now'), failed_login_attempts = 0, locked_until = NULL WHERE id = ?").run(user.id);
+  await db.update(users).set({ last_login_at: new Date().toISOString(), failed_login_attempts: 0, locked_until: null }).where(eq(users.id, u.id));
 
   // Créer une clé API utilisable pour ce tenant (rotation : révoque l'ancienne).
-  const existingKeys = db.prepare('SELECT id FROM api_keys WHERE tenant_id = ? AND revoked_at IS NULL').all(tenant.id) as { id: number }[];
+  const existingKeys = await db.select({ id: apiKeys.id }).from(apiKeys).where(eq(apiKeys.tenant_id, t.id)).where(eq(apiKeys.revoked_at, null));
   for (const k of existingKeys) {
-    db.prepare('UPDATE api_keys SET revoked_at = datetime(\'now\') WHERE id = ?').run(k.id);
+    await db.update(apiKeys).set({ revoked_at: new Date() }).where(eq(apiKeys.id, k.id));
   }
 
-  const raw = 'ak_live_' + require('node:crypto').randomBytes(32).toString('hex');
+  const raw = 'ak_live_' + crypto.randomBytes(32).toString('hex');
   const keyHash = bcrypt.hashSync(raw, 10);
   const keyPrefix = raw.slice(0, 16);
-  db.prepare('INSERT INTO api_keys (tenant_id, name, key_prefix, key_hash) VALUES (?, ?, ?, ?)').run(tenant.id, 'Portail tenant', keyPrefix, keyHash);
+  await db.insert(apiKeys).values({ tenant_id: t.id, name: 'Portail tenant', key_prefix: keyPrefix, key_hash: keyHash });
 
-  db.prepare("UPDATE users SET last_login_at = datetime('now'), failed_login_attempts = 0, locked_until = NULL WHERE id = ?").run(user.id);
+  await db.update(users).set({ last_login_at: new Date().toISOString(), failed_login_attempts: 0, locked_until: null }).where(eq(users.id, u.id));
   return res.json({
     user: {
-      id: user.id,
-      email: user.email,
-      name: user.name,
-      role: user.role,
-      credits: user.credits,
-      is_active: user.is_active,
-      created_at: user.created_at,
-      last_login_at: user.last_login_at ?? null,
+      id: u.id,
+      email: u.email,
+      name: u.name,
+      role: u.role,
+      credits: u.credits,
+      is_active: u.is_active,
+      created_at: u.created_at,
+      last_login_at: u.last_login_at ?? null,
       profile: {},
     },
-    tenant: { id: tenant.id, name: tenant.name, slug: tenant.slug, role: membership.role },
+    tenant: { id: t.id, name: t.name, slug: t.slug, role: membershipRow[0]?.role || 'member' },
     apiKey: raw,
-  });
-});
-
-function isActiveTenant(t: { status: string }): boolean {
-  return t.status === 'trial' || t.status === 'active';
-}
-
-router.get('/config', optionalAuth, (_req: Request, res: Response) => {
-  const settings = getSettings();
-  return res.json({
-    site_name: settings.site_name,
-    site_tagline: settings.site_tagline,
-    currency: settings.currency,
-    currency_info: settings.currency_info,
-    registration_bonus_credits: settings.registration_bonus_credits,
-    pricing_tiers: settings.pricing_tiers,
   });
 });
 

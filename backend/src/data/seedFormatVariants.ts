@@ -1,4 +1,6 @@
 import { db } from '../db.js';
+import { docFormatVariants, documentTypes } from '../schema.js';
+import { eq, sql } from 'drizzle-orm';
 
 /**
  * Seed des variants de format institutionnel de démonstration (conformité documentaire).
@@ -6,14 +8,9 @@ import { db } from '../db.js';
  * « vérifié » avec sa source — la discipline « vérifié » est une règle du produit :
  * un format faux est pire qu'aucun.
  */
-export function seedFormatVariants() {
-  const count = (db.prepare('SELECT COUNT(*) as c FROM doc_format_variants').get() as { c: number }).c;
-  if (count > 0) return;
-
-  const typeIdBySlug = (slug: string): number | null => {
-    const row = db.prepare('SELECT id FROM document_types WHERE slug = ?').get(slug) as { id: number } | undefined;
-    return row ? row.id : null;
-  };
+export async function seedFormatVariants(): Promise<void> {
+  const count = await db.select({ count: sql`count()` }).from(docFormatVariants);
+  if (Number(count[0]?.count) > 0) return;
 
   const variants: {
     slug: string;
@@ -41,7 +38,7 @@ export function seedFormatVariants() {
       spec: {
         recipient: "Monsieur le Maire de la Commune de <Ville>",
         closing: "Veuillez agréer, Monsieur le Maire, l'expression de ma haute considération.",
-        required_mentions: ['Pièce d\'identité', 'Justificatif de domicile'],
+        required_mentions: ["Pièce d'identité", 'Justificatif de domicile'],
         attachments: ["Copie de la carte d'identité", 'Justificatif de domicile'],
       },
       source_url: 'https://exemple.africa/gabarit-certificat-residence-burkina',
@@ -60,13 +57,19 @@ export function seedFormatVariants() {
     },
   ];
 
-  const insert = db.prepare(
-    `INSERT INTO doc_format_variants (document_type_id, country, region, institution_kind, spec, verified, source_url, notes, is_active)
-     VALUES (?,?,?,?,?,1,?,?,1)`
-  );
   for (const v of variants) {
-    const typeId = typeIdBySlug(v.slug);
-    if (!typeId) continue; // type préchargé absent (catalogue modifié) : on ignore
-    insert.run(typeId, v.country, null, v.institution_kind, JSON.stringify(v.spec), v.source_url, 'Variant de démonstration (à vérifier avec une source officielle avant production).');
+    const typeRow = await db.select({ id: documentTypes.id }).from(documentTypes).where(eq(documentTypes.slug, v.slug)).limit(1);
+    if (!typeRow[0]) continue;
+    await db.insert(docFormatVariants).values({
+      document_type_id: typeRow[0].id,
+      country: v.country,
+      region: null,
+      institution_kind: v.institution_kind,
+      spec: v.spec as Record<string, unknown>,
+      verified: true,
+      source_url: v.source_url,
+      notes: 'Variant de démonstration (à vérifier avec une source officielle avant production).',
+      is_active: true,
+    });
   }
 }

@@ -1,58 +1,51 @@
 import { db } from '../db.js';
+import { paymentOrders, auditLogs } from '../schema.js';
+import { eq, lt } from 'drizzle-orm';
 
 /**
- * Politique de r\u00e9tention des donn\u00e9es (Phase 2 s\u00e9curit\u00e9) :
+ * Politique de rétention des données (Phase 2 sécurité) :
  *
- * | Donn\u00e9e                      | R\u00e9tention | Action                          |
+ * | Donnée                      | Rétention | Action                          |
  * |-----------------------------|-----------|---------------------------------|
- * | webhook_payload (payments)  | 90 jours  | Mettre \u00e0 NULL                 |
+ * | webhook_payload (payments)  | 90 jours  | Mettre à NULL                   |
  * | audit_logs                  | 1 an      | Supprimer les lignes > 1 an     |
- * | payment_orders \u00e9chou\u00e9s      | 30 jours  | Supprimer (garder les succ\u00e8s)  |
- * | Documents archiv\u00e9s          | Aucune    | Conserv\u00e9s (donn\u00e9es utilisateur)|
+ * | payment_orders échoués      | 30 jours  | Supprimer (garder les succès)   |
+ * | Documents archivés          | Aucune    | Conservés (données utilisateur) |
  */
 
 /** Purge les webhook_payload des paiements de plus de 90 jours. */
-function purgeOldWebhookPayloads(): number {
-  const info = db
-    .prepare(
-      `UPDATE payment_orders SET webhook_payload = NULL
-       WHERE webhook_payload IS NOT NULL
-         AND webhook_payload != ''
-         AND created_at < datetime('now', '-90 days')`
-    )
-    .run();
-  return info.changes;
+async function purgeOldWebhookPayloads(): Promise<number> {
+  const ninetyDaysAgo = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
+  const result = await db.update(paymentOrders)
+    .set({ webhook_payload: null })
+    .where(eq(paymentOrders.webhook_payload, null).not())
+    .where(lt(paymentOrders.created_at, ninetyDaysAgo));
+  return result.rowCount ?? 0;
 }
 
 /** Supprime les audit_logs de plus de 1 an. */
-function purgeOldAuditLogs(): number {
-  const info = db
-    .prepare(
-      `DELETE FROM audit_logs WHERE created_at < datetime('now', '-1 year')`
-    )
-    .run();
-  return info.changes;
+async function purgeOldAuditLogs(): Promise<number> {
+  const oneYearAgo = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000);
+  const result = await db.delete(auditLogs).where(lt(auditLogs.created_at, oneYearAgo));
+  return result.rowCount ?? 0;
 }
 
-/** Supprime les paiements \u00e9chou\u00e9s / annul\u00e9s de plus de 30 jours. */
-function purgeOldFailedPayments(): number {
-  const info = db
-    .prepare(
-      `DELETE FROM payment_orders
-       WHERE status IN ('failed', 'cancelled')
-         AND created_at < datetime('now', '-30 days')`
-    )
-    .run();
-  return info.changes;
+/** Supprime les paiements échoués / annulés de plus de 30 jours. */
+async function purgeOldFailedPayments(): Promise<number> {
+  const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+  const result = await db.delete(paymentOrders)
+    .where(eq(paymentOrders.status, 'failed').or(eq(paymentOrders.status, 'cancelled')))
+    .where(lt(paymentOrders.created_at, thirtyDaysAgo));
+  return result.rowCount ?? 0;
 }
 
 /**
- * Ex\u00e9cute le sweep complet de r\u00e9tention. Retourne un objet avec les
- * compteurs de chaque op\u00e9ration. Ne l\u00e8ve jamais (fire-and-forget safe).
+ * Exécute le sweep complet de rétention. Retourne un objet avec les
+ * compteurs de chaque opération. Ne lève jamais (fire-and-forget safe).
  */
-export function runRetentionSweep(): { webhooks: number; auditLogs: number; failedPayments: number } {
-  const webhooks = purgeOldWebhookPayloads();
-  const auditLogs = purgeOldAuditLogs();
-  const failedPayments = purgeOldFailedPayments();
-  return { webhooks, auditLogs, failedPayments };
+export async function runRetentionSweep(): Promise<{ webhooks: number; auditLogs: number; failedPayments: number }> {
+  const webhooks = await purgeOldWebhookPayloads();
+  const auditLogsCount = await purgeOldAuditLogs();
+  const failedPayments = await purgeOldFailedPayments();
+  return { webhooks: webhooks, auditLogs: auditLogsCount, failedPayments };
 }

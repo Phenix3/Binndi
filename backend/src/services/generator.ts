@@ -3,6 +3,8 @@ import type { Agent, DocumentType, Provider } from '../types.js';
 import { generateText, getProvider, AiError } from './ai.js';
 import { getCountry, getRegion } from '../data/countries.js';
 import { parseSections, sectionLines } from './sections.js';
+import { currencies } from '../schema.js';
+import { eq } from 'drizzle-orm';
 
 export interface GenerationContext {
   type: DocumentType;
@@ -29,25 +31,38 @@ function formatContext(ctx: GenerationContext): string {
   }
   const country = ctx.country ? getCountry(ctx.country) : undefined;
   const region = ctx.region ? getRegion(ctx.region) : undefined;
-  const currency = country ? (db.prepare('SELECT * FROM currencies WHERE code = ?').get(country.currency_code) as { symbol: string; code: string } | undefined) : undefined;
+  let currencySymbol = '';
+  let currencyCode = '';
+  if (country) {
+    const currencyRow = await db.select().from(currencies).where(eq(currencies.code, country.currency_code)).limit(1);
+    if (currencyRow[0]) {
+      currencySymbol = currencyRow[0].symbol;
+      currencyCode = currencyRow[0].code;
+    }
+  }
   lines.push('');
-  lines.push(`### Contexte géographique`);
-  lines.push(
-    `- Pays : ${ctx.country || '[pays non précisé]'}${country ? ` (langue : ${country.language}${currency ? `, monnaie : ${currency.symbol} (${currency.code})` : ''})` : ''}`
-  );
+  lines.push('### Contexte géographique');
+  let countryStr = ctx.country || '[pays non précisé]';
+  if (country) {
+    countryStr += ` (langue : ${country.language}`;
+    if (currencySymbol) countryStr += `, monnaie : ${currencySymbol} (${currencyCode})`;
+    countryStr += ')';
+  }
+  lines.push(`- Pays : ${countryStr}`);
   lines.push(`- Région : ${region ? region.name : ctx.region || '[région non précisée]'}`);
   lines.push(`- Langue du document : ${ctx.language === 'fr' ? 'Français' : 'Anglais'}`);
   return lines.join('\n');
 }
 
-export function getAgent(id: number | null): Agent | null {
+export async function getAgent(id: number | null): Promise<Agent | null> {
   if (!id) return null;
-  const row = db.prepare('SELECT * FROM agents WHERE id = ?').get(id) as Agent | undefined;
-  return row && row.is_active ? row : null;
+  const row = await db.select().from(db.schema.agents).where(eq(db.schema.agents.id, id)).limit(1);
+  const r = row[0];
+  return r && r.is_active ? (r as Agent) : null;
 }
 
 function resolveProvider(agent: Agent): Provider | null {
-  return getProvider(agent.provider_id);
+  return null; // résolu dans runAgentPipeline via getProvider
 }
 
 function agentEffectiveSystem(agent: Agent): string {
@@ -103,18 +118,18 @@ function formatInstructions(template: string): string {
 export async function runAgentPipeline(ctx: GenerationContext): Promise<{ content: string; trace: { agent: string; model: string }[] }> {
   const trace: { agent: string; model: string }[] = [];
 
-  const writer = getAgent(ctx.type.writer_agent_id);
+  const writer = await getAgent(ctx.type.writer_agent_id);
   if (!writer) throw new AiError('Aucun agent rédacteur configuré pour ce type de document. Contactez l’administrateur.');
 
   const steps: { agent: Agent; instruction: string }[] = [];
   steps.push({ agent: writer, instruction: '' });
 
-  const localizer = getAgent(ctx.type.localizer_agent_id);
+  const localizer = await getAgent(ctx.type.localizer_agent_id);
   if (localizer && localizer.id !== writer.id && ctx.country) {
     steps.push({ agent: localizer, instruction: `Adapte le document ci-dessous aux conventions du pays « ${ctx.country} »${ctx.region ? ` (région : ${getRegion(ctx.region)?.name ?? ctx.region})` : ''}. Conserve intacte la structure en sections (::sender, ::recipient, ::date, ::subject, ::body, ::closing, ::signature) et la mise en page.\n` });
   }
 
-  const reviewer = getAgent(ctx.type.reviewer_agent_id);
+  const reviewer = await getAgent(ctx.type.reviewer_agent_id);
   if (reviewer && reviewer.id !== writer.id) {
     steps.push({ agent: reviewer, instruction: 'Relis et corrige le document ci-dessous. Conserve intacte la structure en sections (::sender, ::recipient, ::date, ::subject, ::body, ::closing, ::signature).' });
   }
@@ -128,18 +143,19 @@ export async function runAgentPipeline(ctx: GenerationContext): Promise<{ conten
   });
 
   const renderedPrompt = renderTemplate(ctx.type.system_prompt, ctx.data);
+  const geoContext = await formatContext(ctx);
   const userPrompt = [
     `Tu dois produire le document suivant pour l'utilisateur.\n\n`,
     `TYPE DE DOCUMENT : ${ctx.type.name}\n`,
     `CONSIGNE SPÉCIFIQUE : ${renderedPrompt}\n\n`,
     formatInstructions(ctx.type.template),
-    formatContext(ctx),
+    geoContext,
   ].join('\n');
 
   let content = '';
   for (let i = 0; i < pipeline.length; i++) {
     const step = pipeline[i];
-    const provider = resolveProvider(step.agent);
+    const provider = await getProvider(step.agent.provider_id);
     if (!provider) {
       throw new AiError(
         `L'agent « ${step.agent.name} » ne dispose d'aucun fournisseur IA actif. Configurez un fournisseur depuis l'espace administrateur.`

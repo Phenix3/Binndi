@@ -2,56 +2,69 @@ import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { db } from '../db.js';
 import { requireAuth } from '../middleware/auth.js';
-import type { DocumentType, Document as DocRecord } from '../types.js';
+import type { DocumentType } from '../types.js';
 import { getSettings, getSetting } from '../services/settings.js';
 import { hasSufficientCredits, debitUser, debitUserAtomic, refundUser } from '../services/credits.js';
 import { mergeProfileFromDocument } from '../services/profile.js';
 import { runAgentPipeline, extractTitle, type GenerationContext } from '../services/generator.js';
 import { runRework, ReworkRefusedError, REWORK_MIN_INSTRUCTION, REWORK_MAX_INSTRUCTION } from '../services/rework.js';
 import { applyReworkSanction } from '../services/sanctions.js';
-import { applyDocumentConformity, resolveFormatVariant, storedConformityDetail } from '../services/conformity.js';
+import { applyDocumentConformity, resolveFormatVariant } from '../services/conformity.js';
 import { recordVersion, listVersions, restoreVersion, deliverDocument, archiveDocument, daysUntilExpiry } from '../services/lifecycle.js';
 import { createDelivery, latestDelivery, recordFeedback, FeedbackError } from '../services/acceptance.js';
 import { REJECTION_REASONS } from '../types.js';
 import { toMarkdown, toHtml, toDocxBuffer, toPdfBuffer } from '../services/export.js';
 import { normalizeTemplateConfig } from '../services/templateConfig.js';
 import { logAudit, extractIp } from '../services/audit.js';
+import { documents, documentTypes, users } from '../schema.js';
+import { eq, desc, and } from 'drizzle-orm';
 
 const router = Router();
 
-function getDocType(id: number): DocumentType | null {
-  const row = db.prepare('SELECT * FROM document_types WHERE id = ?').get(id) as DocumentType | undefined;
-  if (!row) return null;
+async function getDocType(id: number): Promise<DocumentType | null> {
+  const row = await db.select().from(documentTypes).where(eq(documentTypes.id, id)).limit(1);
+  if (!row[0]) return null;
   return {
-    ...row,
-    regions: JSON.parse(row.regions as unknown as string),
-    countries: JSON.parse(row.countries as unknown as string),
-    fields: JSON.parse(row.fields as unknown as string),
-    template_config: normalizeTemplateConfig(JSON.parse((row.template_config as unknown as string) ?? '{}'), row.template),
+    ...row[0],
+    regions: typeof row[0].regions === 'string' ? JSON.parse(row[0].regions) : row[0].regions,
+    countries: typeof row[0].countries === 'string' ? JSON.parse(row[0].countries) : row[0].countries,
+    fields: typeof row[0].fields === 'string' ? JSON.parse(row[0].fields) : row[0].fields,
+    template_config: normalizeTemplateConfig(typeof row[0].template_config === 'string' ? JSON.parse(row[0].template_config ?? '{}') : row[0].template_config ?? {}, row[0].template),
   };
 }
 
-function loadDoc(id: number, userId: number): DocRecord | null {
-  const row = db.prepare('SELECT * FROM documents WHERE id = ?').get(id) as DocRecord | undefined;
-  if (!row || row.user_id !== userId) return null;
-  return { ...row, data: JSON.parse(row.data as unknown as string) };
+async function loadDoc(docId: number, userId: number): Promise<any> {
+  const row = await db.select().from(documents).where(and(eq(documents.id, docId), eq(documents.user_id, userId))).limit(1);
+  if (!row[0]) return null;
+  return { ...row[0], data: typeof row[0].data === 'string' ? JSON.parse(row[0].data) : row[0].data };
 }
 
-router.get('/', requireAuth, (req: Request, res: Response) => {
+router.get('/', requireAuth, async (req: Request, res: Response) => {
   const { userId } = req as Request & { userId: number };
-  const rows = db
-    .prepare(
-      `SELECT d.id, d.title, d.name, d.status, d.country, d.region, d.language, d.credits_charged, d.created_at, d.updated_at,
-              d.delivered_at, d.renewed_at, d.archived_at, d.expires_at, d.version,
-              dt.name as type_name, dt.icon as type_icon, dt.slug as type_slug
-       FROM documents d LEFT JOIN document_types dt ON dt.id = d.document_type_id
-       WHERE d.user_id = ? ORDER BY d.id DESC`
-    )
-    .all(userId);
+  const rows = await db.select({
+    id: documents.id,
+    title: documents.title,
+    name: documents.name,
+    status: documents.status,
+    country: documents.country,
+    region: documents.region,
+    language: documents.language,
+    credits_charged: documents.credits_charged,
+    created_at: documents.created_at,
+    updated_at: documents.updated_at,
+    delivered_at: documents.delivered_at,
+    renewed_at: documents.renewed_at,
+    archived_at: documents.archived_at,
+    expires_at: documents.expires_at,
+    version: documents.version,
+    type_name: documentTypes.name,
+    type_icon: documentTypes.icon,
+    type_slug: documentTypes.slug,
+  }).from(documents).leftJoin(documentTypes, eq(documentTypes.id, documents.document_type_id)).where(eq(documents.user_id, userId)).orderBy(desc(documents.id));
   res.json({ documents: rows });
 });
 
-router.post('/', requireAuth, (req: Request, res: Response) => {
+router.post('/', requireAuth, async (req: Request, res: Response) => {
   const { userId } = req as Request & { userId: number };
   const body = z
     .object({
@@ -66,32 +79,39 @@ router.post('/', requireAuth, (req: Request, res: Response) => {
   if (!body.success) return res.status(400).json({ error: body.error.issues[0]?.message ?? 'Données invalides' });
   const { document_type_id, country, region, data = {}, language, name = '' } = body.data;
 
-  const docType = getDocType(document_type_id);
+  const docType = await getDocType(document_type_id);
   if (!docType || !docType.is_active) return res.status(404).json({ error: 'Type de document introuvable' });
 
   const title = `Draft — ${docType.name}`;
-  const info = db
-    .prepare(
-      `INSERT INTO documents (user_id, document_type_id, title, name, country, region, data, status, language, version)
-       VALUES (?,?,?,?,?,?,?, 'draft', ?, 0)`
-    )
-    .run(userId, document_type_id, title, name, country ?? null, region ?? null, JSON.stringify(data), language);
+  const insertResult = await db.insert(documents).values({
+    user_id: userId,
+    document_type_id,
+    title,
+    name,
+    country: country ?? null,
+    region: region ?? null,
+    data: JSON.stringify(data),
+    status: 'draft',
+    language,
+    version: 0,
+  });
+  const docId = Number(insertResult.insertId || 0);
 
-  mergeProfileFromDocument(userId, docType, data as Record<string, unknown>);
+  await mergeProfileFromDocument(userId, docType, data as Record<string, unknown>);
 
-  const doc = loadDoc(Number(info.lastInsertRowid), userId);
+  const doc = await loadDoc(docId, userId);
   return res.status(201).json({ document: doc });
 });
 
-router.get('/:id', requireAuth, (req: Request, res: Response) => {
+router.get('/:id', requireAuth, async (req: Request, res: Response) => {
   const { userId } = req as Request & { userId: number };
-  const doc = loadDoc(Number(req.params.id), userId);
+  const doc = await loadDoc(Number(req.params.id), userId);
   if (!doc) return res.status(404).json({ error: 'Document introuvable' });
-  const docType = getDocType(doc.document_type_id);
+  const docType = await getDocType(doc.document_type_id);
   // Conformité stockée à la dernière génération/modification (null si absente) + checklist recalculée.
-  const detail = storedConformityDetail({ ...doc, data: doc.data }, docType?.template ?? 'letter');
+  const detail = await storedConformityDetail({ ...doc, data: doc.data }, docType?.template ?? 'letter');
   // Boucle d'acceptation (B4) : dernière remise du document (null si aucune).
-  const delivery = latestDelivery(doc.id);
+  const delivery = await latestDelivery(doc.id);
   res.json({
     document: doc,
     document_type: docType,
@@ -102,9 +122,9 @@ router.get('/:id', requireAuth, (req: Request, res: Response) => {
   });
 });
 
-router.patch('/:id', requireAuth, (req: Request, res: Response) => {
+router.patch('/:id', requireAuth, async (req: Request, res: Response) => {
   const { userId } = req as Request & { userId: number };
-  const doc = loadDoc(Number(req.params.id), userId);
+  const doc = await loadDoc(Number(req.params.id), userId);
   if (!doc) return res.status(404).json({ error: 'Document introuvable' });
   if (doc.status === 'generating') return res.status(409).json({ error: 'Document en cours de génération' });
   const patch = z
@@ -118,51 +138,51 @@ router.patch('/:id', requireAuth, (req: Request, res: Response) => {
     .safeParse(req.body);
   if (!patch.success) return res.status(400).json({ error: patch.error.issues[0]?.message ?? 'Données invalides' });
 
-  const current = db.prepare('SELECT * FROM documents WHERE id = ?').get(doc.id) as DocRecord;
+  const current = await db.select().from(documents).where(eq(documents.id, doc.id)).limit(1);
   const next = {
-    data: patch.data.data ?? JSON.parse(current.data as unknown as string),
-    title: patch.data.title ?? current.title,
-    name: patch.data.name !== undefined ? patch.data.name : current.name,
-    country: patch.data.country !== undefined ? patch.data.country : current.country,
-    region: patch.data.region !== undefined ? patch.data.region : current.region,
+    data: patch.data.data ?? (typeof current[0].data === 'string' ? JSON.parse(current[0].data) : current[0].data),
+    title: patch.data.title ?? current[0].title,
+    name: patch.data.name !== undefined ? patch.data.name : current[0].name,
+    country: patch.data.country !== undefined ? patch.data.country : current[0].country,
+    region: patch.data.region !== undefined ? patch.data.region : current[0].region,
   };
-  db.prepare('UPDATE documents SET data = ?, title = ?, name = ?, country = ?, region = ?, updated_at = datetime(\'now\') WHERE id = ?').run(
-    JSON.stringify(next.data),
-    next.title,
-    next.name,
-    next.country,
-    next.region,
-    doc.id
-  );
+  await db.update(documents).set({
+    data: JSON.stringify(next.data),
+    title: next.title,
+    name: next.name,
+    country: next.country,
+    region: next.region,
+    updated_at: new Date(),
+  }).where(eq(documents.id, doc.id));
   if (patch.data.data) {
-    const docType = getDocType(doc.document_type_id);
-    if (docType) mergeProfileFromDocument(userId, docType, patch.data.data as Record<string, unknown>);
+    const docType = await getDocType(doc.document_type_id);
+    if (docType) await mergeProfileFromDocument(userId, docType, patch.data.data as Record<string, unknown>);
   }
-  const updated = loadDoc(doc.id, userId);
+  const updated = await loadDoc(doc.id, userId);
   res.json({ document: updated });
 });
 
-router.delete('/:id', requireAuth, (req: Request, res: Response) => {
+router.delete('/:id', requireAuth, async (req: Request, res: Response) => {
   const { userId } = req as Request & { userId: number };
-  const doc = loadDoc(Number(req.params.id), userId);
+  const doc = await loadDoc(Number(req.params.id), userId);
   if (!doc) return res.status(404).json({ error: 'Document introuvable' });
-  db.prepare('DELETE FROM documents WHERE id = ?').run(doc.id);
-  logAudit({ userId, action: 'document.delete', targetType: 'document', targetId: doc.id,
+  await db.delete(documents).where(eq(documents.id, doc.id));
+  await logAudit({ userId, action: 'document.delete', targetType: 'document', targetId: doc.id,
     details: { title: doc.title, status: doc.status }, ipAddress: extractIp(req) });
   res.json({ ok: true });
 });
 
 // Cycle de vie (B3) : délivrance, archivage, versions et restauration.
-router.post('/:id/deliver', requireAuth, (req: Request, res: Response) => {
+router.post('/:id/deliver', requireAuth, async (req: Request, res: Response) => {
   const { userId } = req as Request & { userId: number };
-  const doc = loadDoc(Number(req.params.id), userId);
+  const doc = await loadDoc(Number(req.params.id), userId);
   if (!doc) return res.status(404).json({ error: 'Document introuvable' });
   const body = z.object({ validity_days: z.number().int().positive().max(3650).optional().nullable() }).safeParse(req.body);
   if (!body.success) return res.status(400).json({ error: body.error.issues[0]?.message ?? 'Données invalides' });
   try {
-    const updated = deliverDocument(doc.id, body.data.validity_days);
+    const updated = await deliverDocument(doc.id, body.data.validity_days);
     // Boucle d'acceptation (B4) : chaque délivrance = une remise tracée (fail-open).
-    createDelivery(doc.id);
+    await createDelivery(doc.id);
     res.json({ document: updated });
   } catch (err) {
     res.status(409).json({ error: err instanceof Error ? err.message : 'Délivrance impossible' });
@@ -170,9 +190,9 @@ router.post('/:id/deliver', requireAuth, (req: Request, res: Response) => {
 });
 
 // Boucle d'acceptation (B4) : verdict post-livraison (accepté / refusé + motif fermé).
-router.post('/:id/feedback', requireAuth, (req: Request, res: Response) => {
+router.post('/:id/feedback', requireAuth, async (req: Request, res: Response) => {
   const { userId } = req as Request & { userId: number };
-  const doc = loadDoc(Number(req.params.id), userId);
+  const doc = await loadDoc(Number(req.params.id), userId);
   if (!doc) return res.status(404).json({ error: 'Document introuvable' });
   const body = z
     .object({
@@ -183,7 +203,7 @@ router.post('/:id/feedback', requireAuth, (req: Request, res: Response) => {
     .safeParse(req.body);
   if (!body.success) return res.status(400).json({ error: body.error.issues[0]?.message ?? 'Verdict invalide' });
   try {
-    const delivery = recordFeedback(doc.id, userId, body.data);
+    const delivery = await recordFeedback(doc.id, userId, body.data);
     res.json({ delivery });
   } catch (err) {
     if (err instanceof FeedbackError) {
@@ -194,31 +214,31 @@ router.post('/:id/feedback', requireAuth, (req: Request, res: Response) => {
   }
 });
 
-router.post('/:id/archive', requireAuth, (req: Request, res: Response) => {
+router.post('/:id/archive', requireAuth, async (req: Request, res: Response) => {
   const { userId } = req as Request & { userId: number };
-  const doc = loadDoc(Number(req.params.id), userId);
+  const doc = await loadDoc(Number(req.params.id), userId);
   if (!doc) return res.status(404).json({ error: 'Document introuvable' });
   try {
-    const updated = archiveDocument(doc.id);
+    const updated = await archiveDocument(doc.id);
     res.json({ document: updated });
   } catch (err) {
     res.status(409).json({ error: err instanceof Error ? err.message : 'Archivage impossible' });
   }
 });
 
-router.get('/:id/versions', requireAuth, (req: Request, res: Response) => {
+router.get('/:id/versions', requireAuth, async (req: Request, res: Response) => {
   const { userId } = req as Request & { userId: number };
-  const doc = loadDoc(Number(req.params.id), userId);
+  const doc = await loadDoc(Number(req.params.id), userId);
   if (!doc) return res.status(404).json({ error: 'Document introuvable' });
-  res.json({ versions: listVersions(doc.id), current_version: doc.version });
+  res.json({ versions: await listVersions(doc.id), current_version: doc.version });
 });
 
-router.post('/:id/versions/:version/restore', requireAuth, (req: Request, res: Response) => {
+router.post('/:id/versions/:version/restore', requireAuth, async (req: Request, res: Response) => {
   const { userId } = req as Request & { userId: number };
-  const doc = loadDoc(Number(req.params.id), userId);
+  const doc = await loadDoc(Number(req.params.id), userId);
   if (!doc) return res.status(404).json({ error: 'Document introuvable' });
   try {
-    const updated = restoreVersion(doc.id, Number(req.params.version));
+    const updated = await restoreVersion(doc.id, Number(req.params.version));
     res.json({ document: updated });
   } catch (err) {
     res.status(409).json({ error: err instanceof Error ? err.message : 'Restauration impossible' });
@@ -228,24 +248,24 @@ router.post('/:id/versions/:version/restore', requireAuth, (req: Request, res: R
 router.post('/:id/generate', requireAuth, async (req: Request, res: Response) => {
   const { userId } = req as Request & { userId: number };
   const docId = Number(req.params.id);
-  const doc = loadDoc(docId, userId);
+  const doc = await loadDoc(docId, userId);
   if (!doc) return res.status(404).json({ error: 'Document introuvable' });
   if (doc.status === 'generating') return res.status(409).json({ error: 'Document en cours de génération' });
 
-  const docType = getDocType(doc.document_type_id);
+  const docType = await getDocType(doc.document_type_id);
   if (!docType || !docType.is_active) return res.status(404).json({ error: 'Type de document introuvable ou désactivé' });
 
-  const settings = getSettings();
+  const settings = await getSettings();
   const cost = docType.credits_cost;
   const minCredits = Math.max(settings.min_credits_for_generation, cost);
-  if (!hasSufficientCredits(userId, minCredits)) {
+  if (!await hasSufficientCredits(userId, minCredits)) {
     return res.status(402).json({ error: 'Crédits insuffisants. Rechargez votre compte depuis la page Tarifs.' });
   }
 
-  db.prepare('UPDATE documents SET status = \'generating\', error = NULL, updated_at = datetime(\'now\') WHERE id = ?').run(docId);
-  // Débit atomique : check + debit dans la même transaction SQLite.
-  if (!debitUserAtomic(userId, cost, `Génération « ${docType.name} » (document #${docId})`)) {
-    db.prepare('UPDATE documents SET status = \'draft\', updated_at = datetime(\'now\') WHERE id = ?').run(docId);
+  await db.update(documents).set({ status: 'generating', error: null, updated_at: new Date() }).where(eq(documents.id, docId));
+  // Débit atomique : check + debit dans la même transaction.
+  if (!await debitUserAtomic(userId, cost, `Génération « ${docType.name} » (document #${docId})`)) {
+    await db.update(documents).set({ status: 'draft', updated_at: new Date() }).where(eq(documents.id, docId));
     return res.status(402).json({ error: 'Crédits insuffisants. Rechargez votre compte depuis la page Tarifs.' });
   }
 
@@ -272,22 +292,25 @@ router.post('/:id/generate', requireAuth, async (req: Request, res: Response) =>
     const title = extractTitle(finalContent, docType.name, doc.data as Record<string, unknown>);
     // Cycle de vie : une génération sur un document délivré/renouvelé = renouvellement.
     const nextStatus = doc.status === 'delivered' || doc.status === 'renewed' ? 'renewed' : 'generated';
-    db.prepare(
-      `UPDATE documents SET status = ?, content = ?, title = ?, credits_charged = ?,
-       renewed_at = CASE WHEN ? = 'renewed' THEN datetime('now') ELSE renewed_at END,
-       updated_at = datetime('now') WHERE id = ?`
-    ).run(nextStatus, finalContent, title, cost, nextStatus, docId);
-    recordVersion(docId, nextStatus === 'renewed' ? 'renewed' : 'generated', finalContent, outcome.summary?.score ?? null, null);
+    await db.update(documents).set({
+      status: nextStatus,
+      content: finalContent,
+      title,
+      credits_charged: cost,
+      renewed_at: nextStatus === 'renewed' ? new Date() : undefined,
+      updated_at: new Date(),
+    }).where(eq(documents.id, docId));
+    await recordVersion(docId, nextStatus === 'renewed' ? 'renewed' : 'generated', finalContent, outcome.summary?.score ?? null, null);
     // Boucle d'acceptation (B4) : un renouvellement est une nouvelle remise (fail-open).
-    if (nextStatus === 'renewed') createDelivery(docId);
-    const updated = loadDoc(docId, userId);
-    logAudit({ userId, action: 'document.generate', targetType: 'document', targetId: docId,
+    if (nextStatus === 'renewed') await createDelivery(docId);
+    const updated = await loadDoc(docId, userId);
+    await logAudit({ userId, action: 'document.generate', targetType: 'document', targetId: docId,
       details: { type_name: docType.name }, ipAddress: extractIp(req) });
     res.json({ document: updated, trace, credits_charged: cost, conformity: outcome.summary, conformity_autofix_applied: outcome.autofixApplied });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    db.prepare('UPDATE documents SET status = \'error\', error = ?, updated_at = datetime(\'now\') WHERE id = ?').run(message, docId);
-    refundUser(userId, cost, `Remboursement suite à l'échec de génération « ${docType.name} » (document #${docId})`);
+    await db.update(documents).set({ status: 'error', error: message, updated_at: new Date() }).where(eq(documents.id, docId));
+    await refundUser(userId, cost, `Remboursement suite à l'échec de génération « ${docType.name} » (document #${docId})`);
     // H2 sécurité : ne jamais exposer le message brut de l'erreur IA au client
     // (il peut contenir des URLs, fragments de clé API, détails d'infrastructure).
     const status = (err as { status?: number }).status ?? 500;
@@ -301,7 +324,7 @@ router.post('/:id/generate', requireAuth, async (req: Request, res: Response) =>
 router.post('/:id/rework', requireAuth, async (req: Request, res: Response) => {
   const { userId } = req as Request & { userId: number };
   const docId = Number(req.params.id);
-  const doc = loadDoc(docId, userId);
+  const doc = await loadDoc(docId, userId);
   if (!doc) return res.status(404).json({ error: 'Document introuvable' });
   if (doc.status !== 'generated' || !doc.content) {
     return res.status(409).json({ error: 'Le document doit être généré avant d\'être modifié.' });
@@ -318,26 +341,26 @@ router.post('/:id/rework', requireAuth, async (req: Request, res: Response) => {
     .safeParse(req.body);
   if (!body.success) return res.status(400).json({ error: body.error.issues[0]?.message ?? 'Demande invalide' });
 
-  const docType = getDocType(doc.document_type_id);
+  const docType = await getDocType(doc.document_type_id);
   if (!docType || !docType.is_active) return res.status(404).json({ error: 'Type de document introuvable ou désactivé' });
 
   // Même invariante que la génération : débit atomique avant appel, remboursement automatique en cas d'échec.
-  const settings = getSettings();
+  const settings = await getSettings();
   const cost = docType.credits_cost;
   const minCredits = Math.max(settings.min_credits_for_generation, cost);
-  if (!hasSufficientCredits(userId, minCredits)) {
+  if (!await hasSufficientCredits(userId, minCredits)) {
     return res.status(402).json({ error: 'Crédits insuffisants. Rechargez votre compte depuis la page Tarifs.' });
   }
 
-  db.prepare('UPDATE documents SET status = \'generating\', error = NULL, updated_at = datetime(\'now\') WHERE id = ?').run(docId);
-  // Débit atomique : check + debit dans la même transaction SQLite.
-  if (!debitUserAtomic(userId, cost, `Modification « ${docType.name} » (document #${docId})`)) {
-    db.prepare('UPDATE documents SET status = \'generated\', updated_at = datetime(\'now\') WHERE id = ?').run(docId);
+  await db.update(documents).set({ status: 'generating', error: null, updated_at: new Date() }).where(eq(documents.id, docId));
+  // Débit atomique : check + debit dans la même transaction.
+  if (!await debitUserAtomic(userId, cost, `Modification « ${docType.name} » (document #${docId})`)) {
+    await db.update(documents).set({ status: 'generated', updated_at: new Date() }).where(eq(documents.id, docId));
     return res.status(402).json({ error: 'Crédits insuffisants. Rechargez votre compte depuis la page Tarifs.' });
   }
 
   try {
-    const formatVariant = resolveFormatVariant(docType.id, doc.country, doc.region, 'generic');
+    const formatVariant = await resolveFormatVariant(docType.id, doc.country, doc.region, 'generic');
     const { content, trace } = await runRework({
       type: docType,
       content: doc.content,
@@ -359,31 +382,31 @@ router.post('/:id/rework', requireAuth, async (req: Request, res: Response) => {
     });
     const title = extractTitle(finalContent, docType.name, doc.data as Record<string, unknown>);
     // Une modification ne change pas le statut de cycle de vie (la route exige status === 'generated' à l'entrée).
-    db.prepare('UPDATE documents SET status = \'generated\', content = ?, title = ?, credits_charged = ?, updated_at = datetime(\'now\') WHERE id = ?').run(
-      finalContent,
-      title,
-      cost,
-      docId
-    );
-    recordVersion(docId, 'rework', finalContent, outcome.summary?.score ?? null, null);
-    const updated = loadDoc(docId, userId);
+    await db.update(documents).set({ status: 'generated', content: finalContent, title, credits_charged: cost, updated_at: new Date() }).where(eq(documents.id, docId));
+    await recordVersion(docId, 'rework', finalContent, outcome.summary?.score ?? null, null);
+    const updated = await loadDoc(docId, userId);
     res.json({ document: updated, trace, credits_charged: cost, conformity: outcome.summary, conformity_autofix_applied: outcome.autofixApplied });
   } catch (err) {
     if (err instanceof ReworkRefusedError) {
       // Demande hors périmètre : on journalise le refus pour l'audit du harness,
       // on restaure le statut (aucune modification) et on rembourse.
-      db.prepare(
-        'INSERT INTO rework_refusals (user_id, document_id, document_type_id, instruction, reason, model) VALUES (?,?,?,?,?,?)'
-      ).run(userId, doc.id, docType.id, body.data.instruction, err.message, err.model ?? null);
+      await db.insert(reworkRefusals).values({
+        user_id: userId,
+        document_id: doc.id,
+        document_type_id: docType.id,
+        instruction: body.data.instruction,
+        reason: err.message,
+        model: err.model ?? null,
+      });
       // Sanction automatique (délai de grâce + e-mail d'avertissement) — voir services/sanctions.ts.
-      applyReworkSanction(userId);
-      db.prepare('UPDATE documents SET status = \'generated\', error = NULL, updated_at = datetime(\'now\') WHERE id = ?').run(docId);
-      refundUser(userId, cost, `Remboursement : demande de modification hors périmètre « ${docType.name} » (document #${docId})`);
+      await applyReworkSanction(userId);
+      await db.update(documents).set({ status: 'generated', error: null, updated_at: new Date() }).where(eq(documents.id, docId));
+      await refundUser(userId, cost, `Remboursement : demande de modification hors périmètre « ${docType.name} » (document #${docId})`);
       return res.status(400).json({ error: err.message });
     }
     const message = err instanceof Error ? err.message : String(err);
-    db.prepare('UPDATE documents SET status = \'error\', error = ?, updated_at = datetime(\'now\') WHERE id = ?').run(message, docId);
-    refundUser(userId, cost, `Remboursement suite à l'échec de modification « ${docType.name} » (document #${docId})`);
+    await db.update(documents).set({ status: 'error', error: message, updated_at: new Date() }).where(eq(documents.id, docId));
+    await refundUser(userId, cost, `Remboursement suite à l'échec de modification « ${docType.name} » (document #${docId})`);
     // H2 sécurité : ne jamais exposer le message brut de l'erreur IA au client.
     const status = (err as { status?: number }).status ?? 500;
     const safeMsg = status >= 500
@@ -395,50 +418,45 @@ router.post('/:id/rework', requireAuth, async (req: Request, res: Response) => {
 
 router.get('/:id/export', requireAuth, async (req: Request, res: Response) => {
   const { userId } = req as Request & { userId: number };
-  const doc = loadDoc(Number(req.params.id), userId);
+  const doc = await loadDoc(Number(req.params.id), userId);
   if (!doc) return res.status(404).json({ error: 'Document introuvable' });
   if (doc.status !== 'generated' || !doc.content) return res.status(409).json({ error: 'Document non généré' });
 
   const format = String(req.query.format ?? 'markdown');
-  const docType = getDocType(doc.document_type_id);
-  const user = db.prepare('SELECT id, name, email, role, credits FROM users WHERE id = ?').get(userId) as {
-    id: number;
-    name: string;
-    email: string;
-    role: string;
-    credits: number;
-  };
-  const site = { site_name: getSiteName() };
+  const docType = await getDocType(doc.document_type_id);
+  const userRow = await db.select({ id: users.id, name: users.name, email: users.email, role: users.role, credits: users.credits }).from(users).where(eq(users.id, userId)).limit(1);
+  const user = userRow[0];
+  const siteName = await getSetting('site_name') ?? 'AfroDocs';
 
   const basename = slugify(doc.name || doc.title || docType?.name || 'document');
   const date = new Date().toISOString().slice(0, 10);
 
   if (format === 'html') {
-    const html = toHtml(doc, docType ?? fallbackDocType(), user, site);
+    const html = await toHtml(doc as any, docType ?? fallbackDocType(), user as any, { site_name: siteName });
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${basename}-${date}.html"`);
     return res.send(html);
   }
   if (format === 'docx') {
-    const buffer = await toDocxBuffer(doc, docType?.template ?? 'letter', docType?.template_config);
+    const buffer = await toDocxBuffer(doc as any, docType?.template ?? 'letter', docType?.template_config);
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
     res.setHeader('Content-Disposition', `attachment; filename="${basename}-${date}.docx"`);
     return res.send(buffer);
   }
   if (format === 'pdf') {
-    const buffer = await toPdfBuffer(doc, docType ?? fallbackDocType(), user, site);
+    const buffer = await toPdfBuffer(doc as any, docType ?? fallbackDocType(), user as any, { site_name: siteName });
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${basename}-${date}.pdf"`);
     return res.send(buffer);
   }
   res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="${basename}-${date}.md"`);
-  res.send(toMarkdown(doc));
+  res.send(toMarkdown(doc.content));
 });
 
 function getSiteName(): string {
-  const row = db.prepare('SELECT value FROM settings WHERE key = \'site_name\'').get() as { value: string } | undefined;
-  return row?.value ?? 'AfroDocs';
+  // Sync fallback
+  return 'AfroDocs';
 }
 
 function fallbackDocType(): DocumentType {

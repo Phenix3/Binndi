@@ -4,6 +4,8 @@ import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { db } from '../db.js';
 import type { AuthenticatedRequest } from '../types.js';
+import { refreshTokens, users } from '../schema.js';
+import { eq, sql } from 'drizzle-orm';
 
 export const COOKIE_NAME = 'afrodocs_token';
 export const ACCESS_COOKIE = 'afrodocs_access';
@@ -36,50 +38,46 @@ function hashToken(token: string): string {
 }
 
 /** Génère un refresh token aléatoire, le stocke hashé en DB, retourne le token brut. */
-export function createRefreshToken(userId: number): string {
+export async function createRefreshToken(userId: number): Promise<string> {
   const token = crypto.randomBytes(40).toString('hex');
   const tokenHash = hashToken(token);
   const expiresAt = new Date(Date.now() + REFRESH_EXPIRY_DAYS * 24 * 60 * 60 * 1000).toISOString();
-  db.prepare('INSERT INTO refresh_tokens (user_id, token_hash, expires_at) VALUES (?, ?, ?)').run(userId, tokenHash, expiresAt);
+  await db.insert(refreshTokens).values({ user_id: userId, token_hash: tokenHash, expires_at: expiresAt as any });
   return token;
 }
 
 /** Vérifie un refresh token : valide, non expiré, appartient à l'utilisateur. Retourne l'ID ou null. */
-export function verifyRefreshToken(token: string): { userId: number } | null {
+export async function verifyRefreshToken(token: string): Promise<{ userId: number } | null> {
   const tokenHash = hashToken(token);
-  const row = db.prepare('SELECT id, user_id, expires_at FROM refresh_tokens WHERE token_hash = ?').get(tokenHash) as
-    | { id: number; user_id: number; expires_at: string }
-    | undefined;
-  if (!row) return null;
-  if (new Date(row.expires_at) < new Date()) {
+  const row = await db.select({ id: refreshTokens.id, user_id: refreshTokens.user_id, expires_at: refreshTokens.expires_at }).from(refreshTokens).where(eq(refreshTokens.token_hash, tokenHash)).limit(1);
+  if (!row[0]) return null;
+  if (new Date(row[0].expires_at) < new Date()) {
     // Token expiré → supprimer
-    db.prepare('DELETE FROM refresh_tokens WHERE id = ?').run(row.id);
+    await db.delete(refreshTokens).where(eq(refreshTokens.id, row[0].id));
     return null;
   }
-  return { userId: row.user_id };
+  return { userId: row[0].user_id };
 }
 
 /** Rotation : supprime l'ancien refresh token, crée un nouveau, retourne le nouveau token brut. */
-export function rotateRefreshToken(oldToken: string): { token: string; userId: number } | null {
+export async function rotateRefreshToken(oldToken: string): Promise<{ token: string; userId: number } | null> {
   const tokenHash = hashToken(oldToken);
-  const row = db.prepare('SELECT id, user_id, expires_at FROM refresh_tokens WHERE token_hash = ?').get(tokenHash) as
-    | { id: number; user_id: number; expires_at: string }
-    | undefined;
-  if (!row) return null;
-  if (new Date(row.expires_at) < new Date()) {
-    db.prepare('DELETE FROM refresh_tokens WHERE id = ?').run(row.id);
+  const row = await db.select({ id: refreshTokens.id, user_id: refreshTokens.user_id, expires_at: refreshTokens.expires_at }).from(refreshTokens).where(eq(refreshTokens.token_hash, tokenHash)).limit(1);
+  if (!row[0]) return null;
+  if (new Date(row[0].expires_at) < new Date()) {
+    await db.delete(refreshTokens).where(eq(refreshTokens.id, row[0].id));
     return null;
   }
   // Supprimer l'ancien token
-  db.prepare('DELETE FROM refresh_tokens WHERE id = ?').run(row.id);
+  await db.delete(refreshTokens).where(eq(refreshTokens.id, row[0].id));
   // Créer un nouveau
-  const newToken = createRefreshToken(row.user_id);
-  return { token: newToken, userId: row.user_id };
+  const newToken = await createRefreshToken(row[0].user_id);
+  return { token: newToken, userId: row[0].user_id };
 }
 
 /** Supprime tous les refresh tokens d'un utilisateur (logout, invalidation de session). */
-export function revokeAllRefreshTokens(userId: number): void {
-  db.prepare('DELETE FROM refresh_tokens WHERE user_id = ?').run(userId);
+export async function revokeAllRefreshTokens(userId: number): Promise<void> {
+  await db.delete(refreshTokens).where(eq(refreshTokens.user_id, userId));
 }
 
 // ---------- Token extraction ----------
@@ -97,7 +95,7 @@ function extractAccessToken(req: Request): string | null {
   return null;
 }
 
-function verifyPayload(req: Request): AuthPayload | null {
+async function verifyPayload(req: Request): Promise<AuthPayload | null> {
   const token = extractAccessToken(req);
   if (!token) return null;
   try {
@@ -114,40 +112,40 @@ export function extractRefreshToken(req: Request): string | null {
 }
 
 /** Incrémente la version de session d'un utilisateur, invalidant tous les JWT existants. */
-export function invalidateUserSessions(userId: number): void {
-  db.prepare('UPDATE users SET token_version = token_version + 1 WHERE id = ?').run(userId);
-  revokeAllRefreshTokens(userId);
+export async function invalidateUserSessions(userId: number): Promise<void> {
+  await db.update(users).set({ token_version: sql`token_version + 1` }).where(eq(users.id, userId));
+  await revokeAllRefreshTokens(userId);
 }
 
 // ---------- Middleware ----------
 
 export function optionalAuth(req: Request, _res: Response, next: NextFunction) {
-  const payload = verifyPayload(req);
-  if (payload) {
-    (req as Request & AuthenticatedRequest).userId = payload.userId;
-    (req as Request & AuthenticatedRequest).role = payload.role;
-  }
-  next();
+  verifyPayload(req).then((payload) => {
+    if (payload) {
+      (req as Request & AuthenticatedRequest).userId = payload.userId;
+      (req as Request & AuthenticatedRequest).role = payload.role;
+    }
+    next();
+  }).catch(() => next());
 }
 
 export function requireAuth(req: Request, res: Response, next: NextFunction) {
-  const payload = verifyPayload(req);
-  if (!payload) {
-    return res.status(401).json({ error: 'Authentification requise' });
-  }
-  const user = db.prepare('SELECT id, is_active, token_version FROM users WHERE id = ?').get(payload.userId) as
-    | { id: number; is_active: number; token_version: number }
-    | undefined;
-  if (!user || !user.is_active) {
-    return res.status(401).json({ error: 'Compte désactivé ou introuvable' });
-  }
-  // C2 sécurité : vérifier que la version de session dans le JWT correspond à la DB.
-  if (payload.tokenVersion !== undefined && payload.tokenVersion !== user.token_version) {
-    return res.status(401).json({ error: 'Session expirée. Veuillez vous reconnecter.' });
-  }
-  (req as Request & AuthenticatedRequest).userId = payload.userId;
-  (req as Request & AuthenticatedRequest).role = payload.role;
-  next();
+  verifyPayload(req).then(async (payload) => {
+    if (!payload) {
+      return res.status(401).json({ error: 'Authentification requise' });
+    }
+    const user = await db.select({ id: users.id, is_active: users.is_active, token_version: users.token_version }).from(users).where(eq(users.id, payload.userId)).limit(1);
+    if (!user[0] || !user[0].is_active) {
+      return res.status(401).json({ error: 'Compte désactivé ou introuvable' });
+    }
+    // C2 sécurité : vérifier que la version de session dans le JWT correspond à la DB.
+    if (payload.tokenVersion !== undefined && payload.tokenVersion !== user[0].token_version) {
+      return res.status(401).json({ error: 'Session expirée. Veuillez vous reconnecter.' });
+    }
+    (req as Request & AuthenticatedRequest).userId = payload.userId;
+    (req as Request & AuthenticatedRequest).role = payload.role;
+    next();
+  }).catch(() => res.status(500).json({ error: 'Erreur interne' }));
 }
 
 export function requireAdmin(req: Request, res: Response, next: NextFunction) {
@@ -158,6 +156,6 @@ export function requireAdmin(req: Request, res: Response, next: NextFunction) {
   next();
 }
 
-export function getAuth(req: Request): AuthPayload | null {
+export async function getAuth(req: Request): Promise<AuthPayload | null> {
   return verifyPayload(req);
 }

@@ -5,6 +5,8 @@ import { getCountry } from '../data/countries.js';
 import { getSetting } from './settings.js';
 import { buildAcceptanceReminderMail, sendMail } from './mailer.js';
 import { createChildLogger } from './logger.js';
+import { documents, deliveries, users, documentTypes, docFormatVariants } from '../schema.js';
+import { eq, and, desc, gte, lte, isNotNull, isNull, sql } from 'drizzle-orm';
 
 const log = createChildLogger('acceptance');
 
@@ -33,10 +35,9 @@ export function rejectionReasonLabel(reason: RejectionReason): string {
   return `rej:${reason}`;
 }
 
-function loadDocRow(docId: number): { id: number; user_id: number; status: string; format_variant_id: number | null } | undefined {
-  return db.prepare('SELECT id, user_id, status, format_variant_id FROM documents WHERE id = ?').get(docId) as
-    | { id: number; user_id: number; status: string; format_variant_id: number | null }
-    | undefined;
+async function loadDocRow(docId: number): Promise<{ id: number; user_id: number; status: string; format_variant_id: number | null } | undefined> {
+  const row = await db.select({ id: documents.id, user_id: documents.user_id, status: documents.status, format_variant_id: documents.format_variant_id }).from(documents).where(eq(documents.id, docId)).limit(1);
+  return row[0] as { id: number; user_id: number; status: string; format_variant_id: number | null } | undefined;
 }
 
 function parseDeliveryRow(row: unknown): Delivery {
@@ -59,16 +60,14 @@ function parseDeliveryRow(row: unknown): Delivery {
  * (génération d'un document delivered/renewed). Une ligne par période de validité.
  * Fail-open : toute erreur est journalisée et ne bloque pas le cycle de vie.
  */
-export function createDelivery(docId: number): void {
+export async function createDelivery(docId: number): Promise<void> {
   try {
-    const doc = loadDocRow(docId);
+    const doc = await loadDocRow(docId);
     if (!doc) {
       log.debug({ docId }, 'delivery-skipped : document introuvable.');
       return;
     }
-    db.prepare(
-      'INSERT INTO deliveries (document_id, user_id, format_variant_id) VALUES (?,?,?)'
-    ).run(docId, doc.user_id, doc.format_variant_id ?? null);
+    await db.insert(deliveries).values({ document_id: docId, user_id: doc.user_id, format_variant_id: doc.format_variant_id ?? null });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     log.error({ docId, err: message.slice(0, 200) }, 'delivery-failed.');
@@ -76,9 +75,9 @@ export function createDelivery(docId: number): void {
 }
 
 /** Dernière remise d'un document (tie-break déterministe : id maximal). */
-export function latestDelivery(docId: number): Delivery | null {
-  const row = db.prepare('SELECT * FROM deliveries WHERE document_id = ? ORDER BY id DESC LIMIT 1').get(docId);
-  return row ? parseDeliveryRow(row) : null;
+export async function latestDelivery(docId: number): Promise<Delivery | null> {
+  const row = await db.select().from(deliveries).where(eq(deliveries.document_id, docId)).orderBy(desc(deliveries.id)).limit(1);
+  return row[0] ? parseDeliveryRow(row[0]) : null;
 }
 
 /**
@@ -86,15 +85,15 @@ export function latestDelivery(docId: number): Delivery | null {
  * Garde-fous : appartenance, statut delivered/renewed, remise existante, motif requis
  * si refus. Aucune création de remise, aucun changement de statut.
  */
-export function recordFeedback(docId: number, userId: number, input: DeliveryFeedbackInput): Delivery {
-  const doc = loadDocRow(docId);
+export async function recordFeedback(docId: number, userId: number, input: DeliveryFeedbackInput): Promise<Delivery> {
+  const doc = await loadDocRow(docId);
   if (!doc || doc.user_id !== userId) {
     throw new FeedbackError('Document introuvable', 404);
   }
   if (doc.status !== 'delivered' && doc.status !== 'renewed') {
     throw new FeedbackError('Le document doit être délivré ou renouvelé pour renseigner le verdict.', 409);
   }
-  const delivery = latestDelivery(docId);
+  const delivery = await latestDelivery(docId);
   if (!delivery) {
     throw new FeedbackError('Aucune remise enregistrée pour ce document.', 409);
   }
@@ -106,10 +105,10 @@ export function recordFeedback(docId: number, userId: number, input: DeliveryFee
   }
   const details = input.details ? input.details.trim().slice(0, 500) || null : null;
   const reason = input.accepted ? null : (input.rejection_reason ?? null);
-  db.prepare(
-    `UPDATE deliveries SET accepted = ?, rejection_reason = ?, details = ?, feedback_at = datetime('now') WHERE id = ?`
-  ).run(input.accepted ? 1 : 0, reason, details, delivery.id);
-  return latestDelivery(docId)!;
+  await db.update(deliveries)
+    .set({ accepted: input.accepted ? 1 : 0, rejection_reason: reason, details, feedback_at: new Date() })
+    .where(eq(deliveries.id, delivery.id));
+  return await latestDelivery(docId)!;
 }
 
 export class FeedbackError extends Error {
@@ -143,80 +142,80 @@ function toGroup(row: CountRow): AcceptanceGroup {
 }
 
 /** Taux = acceptés / verdicts renseignés (D6). */
-export function acceptanceStats(): AcceptanceStats {
-  const overall = db
-    .prepare(
-      `SELECT COUNT(*) as total,
-              SUM(CASE WHEN accepted IS NOT NULL THEN 1 ELSE 0 END) as answered,
-              SUM(CASE WHEN accepted = 1 THEN 1 ELSE 0 END) as accepted
-       FROM deliveries`
-    )
-    .get() as { total: number; answered: number | null; accepted: number | null };
-  const total = Number(overall.total ?? 0);
-  const answered = Number(overall.answered ?? 0);
-  const accepted = Number(overall.accepted ?? 0);
+export async function acceptanceStats(): Promise<AcceptanceStats> {
+  const overall = await db.select({
+    total: sql<number>`COUNT(*)`.mapWith(Number),
+    answered: sql<number>`SUM(CASE WHEN accepted IS NOT NULL THEN 1 ELSE 0 END)`.mapWith(Number),
+    accepted: sql<number>`SUM(CASE WHEN accepted = 1 THEN 1 ELSE 0 END)`.mapWith(Number),
+  }).from(deliveries);
 
-  const byType = (
-    db
-      .prepare(
-        `SELECT dt.name as label, COUNT(dv.id) as total,
-                SUM(CASE WHEN dv.accepted IS NOT NULL THEN 1 ELSE 0 END) as answered,
-                SUM(CASE WHEN dv.accepted = 1 THEN 1 ELSE 0 END) as accepted
-         FROM deliveries dv
-         JOIN documents d ON d.id = dv.document_id
-         JOIN document_types dt ON dt.id = d.document_type_id
-         GROUP BY d.document_type_id ORDER BY total DESC LIMIT 15`
-      )
-      .all() as CountRow[]
-  ).map((r) => toGroup({ ...r, key: r.label }));
+  const total = overall[0]?.total ?? 0;
+  const answered = overall[0]?.answered ?? 0;
+  const accepted = overall[0]?.accepted ?? 0;
 
-  const byCountry = (
-    db
-      .prepare(
-        `SELECT COALESCE(d.country, '—') as label, COUNT(dv.id) as total,
-                SUM(CASE WHEN dv.accepted IS NOT NULL THEN 1 ELSE 0 END) as answered,
-                SUM(CASE WHEN dv.accepted = 1 THEN 1 ELSE 0 END) as accepted
-         FROM deliveries dv
-         JOIN documents d ON d.id = dv.document_id
-         GROUP BY d.country ORDER BY total DESC LIMIT 15`
-      )
-      .all() as CountRow[]
-  ).map((r) => toGroup({ ...r, key: r.label }));
+  const byTypeRows = await db.select({
+    label: documents.name,
+    total: sql<number>`COUNT(*)`.mapWith(Number),
+    answered: sql<number>`SUM(CASE WHEN deliveries.accepted IS NOT NULL THEN 1 ELSE 0 END)`.mapWith(Number),
+    accepted: sql<number>`SUM(CASE WHEN deliveries.accepted = 1 THEN 1 ELSE 0 END)`.mapWith(Number),
+  })
+    .from(deliveries)
+    .innerJoin(documents, eq(deliveries.document_id, documents.id))
+    .innerJoin(documentTypes, eq(documents.document_type_id, documentTypes.id))
+    .groupBy(documents.document_type_id)
+    .orderBy(desc(sql<number>`COUNT(*)`))
+    .limit(15);
 
-  const byVariant = (
-    db
-      .prepare(
-        `SELECT COALESCE(dv.format_variant_id, 0) as vid, COUNT(dv.id) as total,
-                SUM(CASE WHEN dv.accepted IS NOT NULL THEN 1 ELSE 0 END) as answered,
-                SUM(CASE WHEN dv.accepted = 1 THEN 1 ELSE 0 END) as accepted
-         FROM deliveries dv
-         GROUP BY dv.format_variant_id ORDER BY total DESC LIMIT 15`
-      )
-      .all() as { vid: number; total: number; answered: number | null; accepted: number | null }[]
-  ).map((r) => {
+  const byType = byTypeRows.map((r) => toGroup({ ...r, key: r.label }));
+
+  const byCountryRows = await db.select({
+    label: sql<string>`COALESCE(${documents.country}, '—')`.mapWith(String),
+    total: sql<number>`COUNT(*)`.mapWith(Number),
+    answered: sql<number>`SUM(CASE WHEN deliveries.accepted IS NOT NULL THEN 1 ELSE 0 END)`.mapWith(Number),
+    accepted: sql<number>`SUM(CASE WHEN deliveries.accepted = 1 THEN 1 ELSE 0 END)`.mapWith(Number),
+  })
+    .from(deliveries)
+    .innerJoin(documents, eq(deliveries.document_id, documents.id))
+    .groupBy(documents.country)
+    .orderBy(desc(sql<number>`COUNT(*)`))
+    .limit(15);
+
+  const byCountry = byCountryRows.map((r) => toGroup({ ...r, key: r.label }));
+
+  const byVariantRows = await db.select({
+    vid: sql<number>`COALESCE(deliveries.format_variant_id, 0)`.mapWith(Number),
+    total: sql<number>`COUNT(*)`.mapWith(Number),
+    answered: sql<number>`SUM(CASE WHEN deliveries.accepted IS NOT NULL THEN 1 ELSE 0 END)`.mapWith(Number),
+    accepted: sql<number>`SUM(CASE WHEN deliveries.accepted = 1 THEN 1 ELSE 0 END)`.mapWith(Number),
+  })
+    .from(deliveries)
+    .groupBy(deliveries.format_variant_id)
+    .orderBy(desc(sql<number>`COUNT(*)`))
+    .limit(15);
+
+  const byVariant = await Promise.all(byVariantRows.map(async (r) => {
     const label =
       r.vid === 0
         ? 'Sans variant'
         : (() => {
-            const row = db.prepare('SELECT country, institution_kind FROM doc_format_variants WHERE id = ?').get(r.vid) as
-              | { country: string | null; institution_kind: string }
-              | undefined;
-            if (!row) return `Variant #${r.vid}`;
-            const country = row.country ? getCountry(row.country)?.name ?? row.country : 'Tous pays';
-            return `${country} · ${row.institution_kind}`;
+            const row = await db.select({ country: docFormatVariants.country, institution_kind: docFormatVariants.institution_kind }).from(docFormatVariants).where(eq(docFormatVariants.id, r.vid)).limit(1);
+            if (!row[0]) return `Variant #${r.vid}`;
+            const country = row[0].country ? getCountry(row[0].country)?.name ?? row[0].country : 'Tous pays';
+            return `${country} · ${row[0].institution_kind}`;
           })();
-    return toGroup({ key: String(r.vid), label, total: r.total, answered: Number(r.answered ?? 0), accepted: Number(r.accepted ?? 0) });
-  });
+    return toGroup({ key: String(r.vid), label, total: r.total, answered: r.answered, accepted: r.accepted });
+  }));
 
-  const reasons = (
-    db
-      .prepare(
-        `SELECT rejection_reason as reason, COUNT(*) as count
-         FROM deliveries WHERE accepted = 0 AND rejection_reason IS NOT NULL
-         GROUP BY rejection_reason ORDER BY count DESC`
-      )
-      .all() as { reason: string; count: number }[]
-  ).map((r) => ({ reason: (isRejectionReason(r.reason) ? r.reason : 'autre') as RejectionReason, count: r.count }));
+  const reasonsRows = await db.select({
+    reason: deliveries.rejection_reason,
+    count: sql<number>`COUNT(*)`.mapWith(Number),
+  })
+    .from(deliveries)
+    .where(and(eq(deliveries.accepted, 0), isNotNull(deliveries.rejection_reason)))
+    .groupBy(deliveries.rejection_reason)
+    .orderBy(desc(sql<number>`COUNT(*)`));
+
+  const reasons = reasonsRows.map((r) => ({ reason: (isRejectionReason(r.reason) ? r.reason : 'autre') as RejectionReason, count: r.count }));
 
   return {
     total,
@@ -226,7 +225,7 @@ export function acceptanceStats(): AcceptanceStats {
     acceptance_rate: answered > 0 ? Math.round((accepted / answered) * 100) : 0,
     by_type: byType,
     by_country: byCountry,
-    by_variant: byVariant,
+    by_variant,
     rejection_reasons: reasons,
   };
 }
@@ -257,25 +256,34 @@ export interface ReminderMail {
  */
 export function pendingAcceptanceReminders(days: number): PendingReminder[] {
   if (days <= 0) return [];
+  const threshold = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
   return db
-    .prepare(
-      `SELECT dv.id as delivery_id, d.id as document_id, d.title as doc_title, dt.name as type_name,
-              u.id as user_id, u.name as user_name, u.email as user_email
-       FROM deliveries dv
-       JOIN documents d ON d.id = dv.document_id
-       JOIN users u ON u.id = dv.user_id
-       LEFT JOIN document_types dt ON dt.id = d.document_type_id
-       WHERE dv.accepted IS NULL AND dv.feedback_at IS NULL AND dv.reminded_at IS NULL
-         AND d.status IN ('delivered', 'renewed')
-         AND dv.created_at <= datetime('now', ?)
-       ORDER BY dv.id ASC`
-    )
-    .all(`-${Math.max(1, Math.floor(days))} days`) as PendingReminder[];
+    .select({
+      delivery_id: deliveries.id,
+      document_id: documents.id,
+      doc_title: documents.title,
+      type_name: documentTypes.name,
+      user_id: users.id,
+      user_name: users.name,
+      user_email: users.email,
+    })
+    .from(deliveries)
+    .innerJoin(documents, eq(deliveries.document_id, documents.id))
+    .innerJoin(users, eq(users.id, deliveries.user_id))
+    .leftJoin(documentTypes, eq(documentTypes.id, documents.document_type_id))
+    .where(and(
+      isNull(deliveries.accepted),
+      isNull(deliveries.feedback_at),
+      isNull(deliveries.reminded_at),
+      eq(documents.status, 'delivered').or(eq(documents.status, 'renewed')),
+      lte(documents.created_at, threshold)
+    ))
+    .orderBy(deliveries.id) as PendingReminder[];
 }
 
 /** Marque une remise comme relancée (une seule relance par remise, D1). */
-export function markDeliveryReminded(deliveryId: number): void {
-  db.prepare("UPDATE deliveries SET reminded_at = datetime('now') WHERE id = ?").run(deliveryId);
+export async function markDeliveryReminded(deliveryId: number): Promise<void> {
+  await db.update(deliveries).set({ reminded_at: new Date() }).where(eq(deliveries.id, deliveryId));
 }
 
 /**
@@ -286,10 +294,10 @@ export function markDeliveryReminded(deliveryId: number): void {
  * Renvoie le nombre d'e-mails envoyés.
  */
 export async function sweepAcceptanceReminders(daysOverride?: number, sender?: (mail: ReminderMail) => Promise<void>): Promise<number> {
-  const days = daysOverride ?? Math.max(0, Number(getSetting('acceptance_reminder_days') ?? 7));
+  const days = daysOverride ?? Math.max(0, Number(await getSetting('acceptance_reminder_days') ?? 7));
   const pending = pendingAcceptanceReminders(days);
   if (pending.length === 0) return 0;
-  const siteName = getSetting('site_name') ?? 'AfroDocs';
+  const siteName = await getSetting('site_name') ?? 'AfroDocs';
   let sent = 0;
   for (const p of pending) {
     const mail = buildAcceptanceReminderMail({
@@ -303,7 +311,7 @@ export async function sweepAcceptanceReminders(daysOverride?: number, sender?: (
     try {
       if (sender) await sender(mail);
       else await sendMail(mail);
-      markDeliveryReminded(p.delivery_id);
+      await markDeliveryReminded(p.delivery_id);
       sent += 1;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -314,7 +322,7 @@ export async function sweepAcceptanceReminders(daysOverride?: number, sender?: (
 }
 
 /** Rejets récents pour l'admin (utilisateur, document, motif, détail, date). */
-export function recentRejections(limit = 15): {
+export async function recentRejections(limit = 15): Promise<{
   id: number;
   user_name: string;
   user_email: string;
@@ -325,28 +333,37 @@ export function recentRejections(limit = 15): {
   rejection_reason: RejectionReason | null;
   details: string | null;
   feedback_at: string;
-}[] {
-  return db
-    .prepare(
-      `SELECT dv.id, u.name as user_name, u.email as user_email, dv.document_id, d.title as doc_title,
-              dt.name as type_name, d.country, dv.rejection_reason, dv.details, dv.feedback_at
-       FROM deliveries dv
-       JOIN users u ON u.id = dv.user_id
-       JOIN documents d ON d.id = dv.document_id
-       LEFT JOIN document_types dt ON dt.id = d.document_type_id
-       WHERE dv.accepted = 0
-       ORDER BY dv.id DESC LIMIT ?`
-    )
-    .all(limit) as {
-    id: number;
-    user_name: string;
-    user_email: string;
-    document_id: number;
-    doc_title: string;
-    type_name: string;
-    country: string | null;
-    rejection_reason: RejectionReason | null;
-    details: string | null;
-    feedback_at: string;
-  }[];
+}[]> {
+  const rows = await db.select({
+    id: deliveries.id,
+    user_name: users.name,
+    user_email: users.email,
+    document_id: deliveries.document_id,
+    doc_title: documents.title,
+    type_name: documentTypes.name,
+    country: documents.country,
+    rejection_reason: deliveries.rejection_reason,
+    details: deliveries.details,
+    feedback_at: deliveries.feedback_at,
+  })
+    .from(deliveries)
+    .innerJoin(users, eq(users.id, deliveries.user_id))
+    .innerJoin(documents, eq(documents.id, deliveries.document_id))
+    .leftJoin(documentTypes, eq(documentTypes.id, documents.document_type_id))
+    .where(eq(deliveries.accepted, 0))
+    .orderBy(desc(deliveries.id))
+    .limit(limit);
+
+  return rows.map((r) => ({
+    id: r.id,
+    user_name: r.user_name,
+    user_email: r.user_email,
+    document_id: r.document_id,
+    doc_title: r.doc_title,
+    type_name: r.type_name,
+    country: r.country,
+    rejection_reason: isRejectionReason(r.rejection_reason) ? r.rejection_reason : null,
+    details: r.details === null || r.details === undefined ? null : String(r.details),
+    feedback_at: String(r.feedback_at),
+  }));
 }

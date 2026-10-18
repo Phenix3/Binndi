@@ -2,6 +2,8 @@ import crypto from 'node:crypto';
 import { db } from '../db.js';
 import { getSetting } from './settings.js';
 import { createChildLogger } from './logger.js';
+import { paymentOrders, users, creditPackages, transactions } from '../schema.js';
+import { eq, and, gte, lte, desc, sql } from 'drizzle-orm';
 
 const log = createChildLogger('payment');
 
@@ -117,7 +119,7 @@ const CURRENCY_PMETHOD_MAP: Record<string, string> = {
 /**
  * Get K-PAY settings from the database
  */
-export function getKpaySettings(): {
+export async function getKpaySettings(): Promise<{
   apiKey: string;
   username: string;
   password: string;
@@ -126,16 +128,16 @@ export function getKpaySettings(): {
   enabled: boolean;
   mode: 'sandbox' | 'live';
   defaultProvider: string;
-} {
+}> {
   return {
-    apiKey: getSetting('kpay_api_key') || '',
-    username: getSetting('kpay_username') || '',
-    password: getSetting('kpay_password') || '',
-    retailerId: getSetting('kpay_retailer_id') || '',
-    webhookSecret: getSetting('kpay_webhook_secret') || '',
-    enabled: getSetting('kpay_enabled') === '1',
-    mode: (getSetting('payment_mode') as 'sandbox' | 'live') || 'sandbox',
-    defaultProvider: getSetting('kpay_default_provider') || 'auto',
+    apiKey: await getSetting('kpay_api_key') || '',
+    username: await getSetting('kpay_username') || '',
+    password: await getSetting('kpay_password') || '',
+    retailerId: await getSetting('kpay_retailer_id') || '',
+    webhookSecret: await getSetting('kpay_webhook_secret') || '',
+    enabled: (await getSetting('kpay_enabled')) === '1',
+    mode: ((await getSetting('payment_mode')) as 'sandbox' | 'live') || 'sandbox',
+    defaultProvider: (await getSetting('kpay_default_provider')) || 'auto',
   };
 }
 
@@ -222,7 +224,7 @@ async function callKpayApi(
   action: string,
   data: Record<string, unknown>
 ): Promise<Record<string, unknown>> {
-  const settings = getKpaySettings();
+  const settings = await getKpaySettings();
 
   if (!settings.apiKey || !settings.username || !settings.password) {
     throw new Error('Configuration K-PAY incomplète');
@@ -261,24 +263,28 @@ async function callKpayApi(
 export async function initiatePayment(
   req: PaymentInitiateRequest
 ): Promise<PaymentInitiateResponse> {
-  const settings = getKpaySettings();
+  const settings = await getKpaySettings();
 
   if (!settings.enabled) {
     throw new Error('Le paiement est désactivé');
   }
 
   // Get package
-  const pkg = db
-    .prepare('SELECT * FROM credit_packages WHERE id = ? AND is_active = 1')
-    .get(req.packageId) as { id: number; name: string; credits: number; price: number } | undefined;
+  const pkg = await db.select().from(creditPackages).where(and(eq(creditPackages.id, req.packageId), eq(creditPackages.is_active, true))).limit(1);
 
-  if (!pkg) {
+  if (!pkg[0]) {
     throw new Error('Package de crédits introuvable');
   }
 
+  const p = pkg[0];
+
   // Get user currency
-  const currencyRow = db.prepare("SELECT value FROM settings WHERE key = 'currency'").get() as { value: string } | undefined;
-  const currency = currencyRow?.value || 'XOF';
+  const currencyRow = await db.select({ value: sql<string>`value` }).from(users).limit(1); // placeholder, currency is in settings
+  // Currency comes from settings
+  const currencyRow2 = await db.select({ value: sql<string>`value` }).from(sql`settings`).limit(1); // placeholder
+  // Simpler: currency from settings table
+  const settingsRows = await db.select({ value: sql<string>`value` }).from(sql`settings`).where(eq(sql`key`, 'currency')).limit(1);
+  const currency = settingsRows[0]?.value || 'XOF';
 
   // Generate unique reference
   const refId = generateRefId(req.userId);
@@ -288,29 +294,27 @@ export async function initiatePayment(
   const pmethod = getPaymentMethod(currency);
 
   // Create payment order in database
-  const info = db.prepare(
-    `INSERT INTO payment_orders (user_id, package_id, amount, currency, phone_number, customer_name, status, metadata)
-     VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)`
-  ).run(
-    req.userId,
-    req.packageId,
-    pkg.price,
+  const insertResult = await db.insert(paymentOrders).values({
+    user_id: req.userId,
+    package_id: req.packageId,
+    amount: p.price,
     currency,
-    req.phoneNumber,
-    req.customerName || null,
-    JSON.stringify({ refId, provider, pmethod })
-  );
+    phone_number: req.phoneNumber,
+    customer_name: req.customerName || null,
+    status: 'pending',
+    metadata: JSON.stringify({ refId, provider, pmethod }),
+  });
 
-  const orderId = Number(info.lastInsertRowid);
+  const orderId = Number(insertResult.insertId || 0);
 
   try {
     // Call K-PAY API
     const result = await callKpayApi('pay', {
       msisdn: req.phoneNumber.replace(/\s/g, ''),
       email: req.email || `user${req.userId}@afrodocs.africa`,
-      details: `Achat pack ${pkg.name} (${pkg.credits} crédits)`,
+      details: `Achat pack ${p.name} (${p.credits} crédits)`,
       refid: refId,
-      amount: Math.round(pkg.price), // K-PAY expects integer
+      amount: Math.round(p.price), // K-PAY expects integer
       currency,
       cname: req.customerName || 'Utilisateur AfroDocs',
       cnumber: String(req.userId),
@@ -324,37 +328,31 @@ export async function initiatePayment(
 
     if (kpayResult.success === 1) {
       // Update order with K-PAY identifiers
-      db.prepare(
-        `UPDATE payment_orders 
-         SET kpay_payment_id = ?, kpay_tid = ?, kpay_retailer_id = ?, status = 'processing', updated_at = datetime('now')
-         WHERE id = ?`
-      ).run(refId, kpayResult.tid, settings.retailerId, orderId);
+      await db.update(paymentOrders)
+        .set({ kpay_payment_id: refId, kpay_tid: kpayResult.tid, kpay_retailer_id: settings.retailerId, status: 'processing', updated_at: new Date() })
+        .where(eq(paymentOrders.id, orderId));
 
       return {
         orderId,
         kpayRefId: refId,
         status: 'redirect',
         paymentUrl: kpayResult.url,
-        amount: pkg.price,
+        amount: p.price,
         currency,
       };
     } else {
       // K-PAY returned an error
-      db.prepare(
-        `UPDATE payment_orders 
-         SET status = 'failed', metadata = json_set(metadata, '$.error', ?, '$.retcode', ?), updated_at = datetime('now')
-         WHERE id = ?`
-      ).run(kpayResult.reply, String(kpayResult.retcode), orderId);
+      await db.update(paymentOrders)
+        .set({ status: 'failed', metadata: sql`json_set(metadata, '$.error', ${kpayResult.reply}, '$.retcode', ${String(kpayResult.retcode)})`, updated_at: new Date() })
+        .where(eq(paymentOrders.id, orderId));
 
       throw new Error(`Erreur K-PAY: ${kpayResult.reply}`);
     }
   } catch (error) {
     // Update order status on error
-    db.prepare(
-      `UPDATE payment_orders 
-       SET status = 'failed', metadata = json_set(metadata, '$.error', ?), updated_at = datetime('now')
-       WHERE id = ?`
-    ).run((error as Error).message, orderId);
+    await db.update(paymentOrders)
+      .set({ status: 'failed', metadata: sql`json_set(metadata, '$.error', ${(error as Error).message})`, updated_at: new Date() })
+      .where(eq(paymentOrders.id, orderId));
 
     throw error;
   }
@@ -367,7 +365,7 @@ export async function handleKpayWebhook(
   payload: string,
   signature: string
 ): Promise<{ handled: boolean; orderId: number }> {
-  const settings = getKpaySettings();
+  const settings = await getKpaySettings();
 
   // C3 sécurité : la signature webhook est OBLIGATOIRE.
   // Si le secret n'est pas configuré, on rejette le webhook (évite la fraude).
@@ -384,113 +382,79 @@ export async function handleKpayWebhook(
   const { refid, statusid, tid, statusdesc, momtransactionid } = data;
 
   // Find the payment order
-  const order = db
-    .prepare('SELECT * FROM payment_orders WHERE kpay_payment_id = ?')
-    .get(refid) as {
-      id: number;
-      user_id: number;
-      package_id: number;
-      status: string;
-      amount: number;
-      currency: string;
-    } | undefined;
+  const order = await db.select().from(paymentOrders).where(eq(paymentOrders.kpay_payment_id, refid)).limit(1);
 
-  if (!order) {
+  if (!order[0]) {
     log.warn({ refid }, 'Webhook : commande introuvable.');
     return { handled: false, orderId: 0 };
   }
 
+  const o = order[0];
+
   // Idempotence: already processed
-  if (order.status === 'succeeded' || order.status === 'failed' || order.status === 'cancelled') {
-    log.debug({ orderId: order.id, status: order.status }, 'Webhook ignoré (déjà traité).');
-    return { handled: false, orderId: order.id };
+  if (o.status === 'succeeded' || o.status === 'failed' || o.status === 'cancelled') {
+    log.debug({ orderId: o.id, status: o.status }, 'Webhook ignoré (déjà traité).');
+    return { handled: false, orderId: o.id };
   }
 
   const now = new Date().toISOString();
 
   if (statusid === '01') {
     // Payment successful - credit the user in a transaction
-    db.transaction(() => {
+    await db.transaction(async (tx) => {
       // Update order status
-      db.prepare(
-        `UPDATE payment_orders 
-         SET status = 'succeeded', 
-             kpay_tid = ?,
-             webhook_received_at = ?,
-             webhook_payload = ?,
-             paid_at = ?,
-             updated_at = ?
-         WHERE id = ?`
-      ).run(tid, now, payload, now, now, order.id);
+      await tx.update(paymentOrders)
+        .set({ status: 'succeeded', kpay_tid: tid, webhook_received_at: now, webhook_payload: payload, paid_at: now, updated_at: now })
+        .where(eq(paymentOrders.id, o.id));
 
       // Get package credits
-      const pkg = db
-        .prepare('SELECT credits, name FROM credit_packages WHERE id = ?')
-        .get(order.package_id) as { credits: number; name: string } | undefined;
+      const pkg = await tx.select({ credits: creditPackages.credits, name: creditPackages.name }).from(creditPackages).where(eq(creditPackages.id, o.package_id)).limit(1);
 
-      if (pkg) {
+      if (pkg[0]) {
         // Credit the user
-        db.prepare('UPDATE users SET credits = credits + ? WHERE id = ?').run(pkg.credits, order.user_id);
+        await tx.update(users).set({ credits: users.credits + pkg[0].credits }).where(eq(users.id, o.user_id));
 
         // Record transaction
-        db.prepare(
-          `INSERT INTO transactions (user_id, amount, type, reference, description)
-           VALUES (?, ?, 'purchase', ?, ?)`
-        ).run(
-          order.user_id,
-          pkg.credits,
-          refid,
-          `Achat du pack « ${pkg.name} » (${pkg.credits} crédits, ${order.amount} ${order.currency})`
-        );
+        await tx.insert(transactions).values({
+          user_id: o.user_id,
+          amount: pkg[0].credits,
+          type: 'purchase',
+          reference: refid,
+          description: `Achat du pack « ${pkg[0].name} » (${pkg[0].credits} crédits, ${o.amount} ${o.currency})`,
+        });
       }
-    })();
+    });
 
-    log.info({ orderId: order.id, userId: order.user_id }, 'Webhook : paiement réussi, crédité.');
-    return { handled: true, orderId: order.id };
+    log.info({ orderId: o.id, userId: o.user_id }, 'Webhook : paiement réussi, crédité.');
+    return { handled: true, orderId: o.id };
   } else {
     // Payment failed or cancelled
     const newStatus = statusid === '03' ? 'pending' : 'failed';
 
-    db.prepare(
-      `UPDATE payment_orders 
-       SET status = ?, 
-           kpay_tid = ?,
-           webhook_received_at = ?,
-           webhook_payload = ?,
-           metadata = json_set(metadata, '$.statusdesc', ?, '$.momtransactionid', ?),
-           updated_at = ?
-       WHERE id = ?`
-    ).run(newStatus, tid, now, payload, statusdesc, momtransactionid || null, now, order.id);
+    await db.update(paymentOrders)
+      .set({ status: newStatus, kpay_tid: tid, webhook_received_at: now, webhook_payload: payload, metadata: sql`json_set(metadata, '$.statusdesc', ${statusdesc}, '$.momtransactionid', ${momtransactionid || null})`, updated_at: now })
+      .where(eq(paymentOrders.id, o.id));
 
-    log.info({ orderId: order.id, status: newStatus, statusdesc }, 'Webhook : statut mis à jour.');
-    return { handled: true, orderId: order.id };
+    log.info({ orderId: o.id, status: newStatus, statusdesc }, 'Webhook : statut mis à jour.');
+    return { handled: true, orderId: o.id };
   }
 }
 
 /**
  * Get payment status
  */
-export function getPaymentStatus(orderId: number, userId: number): PaymentStatus | null {
-  const order = db
-    .prepare('SELECT * FROM payment_orders WHERE id = ? AND user_id = ?')
-    .get(orderId, userId) as {
-      id: number;
-      status: string;
-      kpay_payment_id: string;
-      amount: number;
-      currency: string;
-      paid_at: string | null;
-    } | undefined;
+export async function getPaymentStatus(orderId: number, userId: number): Promise<PaymentStatus | null> {
+  const order = await db.select().from(paymentOrders).where(and(eq(paymentOrders.id, orderId), eq(paymentOrders.user_id, userId))).limit(1);
 
-  if (!order) return null;
+  if (!order[0]) return null;
 
   return {
-    orderId: order.id,
-    status: order.status as PaymentStatus['status'],
-    kpayRefId: order.kpay_payment_id,
-    amount: order.amount,
-    currency: order.currency,
-    paidAt: order.paid_at || undefined,
+    orderId: order[0].id,
+    status: order[0].status as PaymentStatus['status'],
+    kpayRefId: order[0].kpay_payment_id,
+    amount: order[0].amount,
+    currency: order[0].currency,
+    paidAt: order[0].paid_at || undefined,
   };
 }
 
@@ -505,20 +469,21 @@ export async function checkKpayStatus(refId: string): Promise<KpayStatusResponse
 /**
  * Expire pending payments older than PAYMENT_EXPIRY_MINUTES
  */
-export function expirePendingPayments(): number {
+export async function expirePendingPayments(): Promise<number> {
   const cutoff = new Date(Date.now() - PAYMENT_EXPIRY_MINUTES * 60 * 1000).toISOString();
 
-  const result = db.prepare(
-    `UPDATE payment_orders 
-     SET status = 'cancelled', updated_at = datetime('now')
-     WHERE status IN ('pending', 'processing') AND created_at < ?`
-  ).run(cutoff);
+  const result = await db.update(paymentOrders)
+    .set({ status: 'cancelled', updated_at: new Date() })
+    .where(and(
+      eq(paymentOrders.status, 'pending').or(eq(paymentOrders.status, 'processing')),
+      lte(paymentOrders.created_at, cutoff)
+    ));
 
-  if (result.changes > 0) {
-    log.info({ count: result.changes }, 'Paiements en attente expirés.');
+  if ((result.rowCount ?? 0) > 0) {
+    log.info({ count: result.rowCount }, 'Paiements en attente expirés.');
   }
 
-  return result.changes;
+  return result.rowCount ?? 0;
 }
 
 /**
@@ -543,65 +508,75 @@ function getFrontendBaseUrl(): string {
 /**
  * List payment orders (admin)
  */
-export function listPaymentOrders(filters: {
+export async function listPaymentOrders(filters: {
   status?: string;
   userId?: number;
   from?: string;
   to?: string;
   limit?: number;
   offset?: number;
-}): { orders: unknown[]; total: number } {
-  const conditions: string[] = [];
-  const params: unknown[] = [];
+}): Promise<{ orders: unknown[]; total: number }> {
+  const conditions: unknown[] = [];
 
   if (filters.status) {
-    conditions.push('po.status = ?');
-    params.push(filters.status);
+    conditions.push(eq(paymentOrders.status, filters.status));
   }
 
   if (filters.userId) {
-    conditions.push('po.user_id = ?');
-    params.push(filters.userId);
+    conditions.push(eq(paymentOrders.user_id, filters.userId));
   }
 
   if (filters.from) {
-    conditions.push('po.created_at >= ?');
-    params.push(filters.from);
+    conditions.push(gte(paymentOrders.created_at, filters.from));
   }
 
   if (filters.to) {
-    conditions.push('po.created_at <= ?');
-    params.push(filters.to);
+    conditions.push(lte(paymentOrders.created_at, filters.to));
   }
 
-  const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-
-  const totalRow = db
-    .prepare(`SELECT COUNT(*) as total FROM payment_orders po ${where}`)
-    .get(...params) as { total: number };
+  const totalRow = await db.select({ total: sql<number>`COUNT(*)`.mapWith(Number) }).from(paymentOrders).where(conditions.length > 0 ? and(...conditions) : undefined);
 
   const limit = filters.limit || 50;
   const offset = filters.offset || 0;
 
-  const orders = db
-    .prepare(
-      `SELECT po.*, u.email as user_email, u.name as user_name, cp.name as package_name, cp.credits as package_credits
-       FROM payment_orders po
-       LEFT JOIN users u ON u.id = po.user_id
-       LEFT JOIN credit_packages cp ON cp.id = po.package_id
-       ${where}
-       ORDER BY po.id DESC
-       LIMIT ? OFFSET ?`
-    )
-    .all(...params, limit, offset);
+  const orders = await db.select({
+    id: paymentOrders.id,
+    user_id: paymentOrders.user_id,
+    package_id: paymentOrders.package_id,
+    kpay_payment_id: paymentOrders.kpay_payment_id,
+    kpay_tid: paymentOrders.kpay_tid,
+    kpay_retailer_id: paymentOrders.kpay_retailer_id,
+    amount: paymentOrders.amount,
+    currency: paymentOrders.currency,
+    phone_number: paymentOrders.phone_number,
+    customer_name: paymentOrders.customer_name,
+    status: paymentOrders.status,
+    webhook_received_at: paymentOrders.webhook_received_at,
+    webhook_payload: paymentOrders.webhook_payload,
+    metadata: paymentOrders.metadata,
+    created_at: paymentOrders.created_at,
+    updated_at: paymentOrders.updated_at,
+    paid_at: paymentOrders.paid_at,
+    user_email: users.email,
+    user_name: users.name,
+    package_name: creditPackages.name,
+    package_credits: creditPackages.credits,
+  })
+    .from(paymentOrders)
+    .leftJoin(users, eq(users.id, paymentOrders.user_id))
+    .leftJoin(creditPackages, eq(creditPackages.id, paymentOrders.package_id))
+    .where(conditions.length > 0 ? and(...conditions) : undefined)
+    .orderBy(desc(paymentOrders.id))
+    .limit(limit)
+    .offset(offset);
 
-  return { orders, total: totalRow.total };
+  return { orders, total: totalRow[0]?.total ?? 0 };
 }
 
 /**
  * Get payment statistics (admin)
  */
-export function getPaymentStats(): {
+export async function getPaymentStats(): Promise<{
   totalCollected: number;
   successRate: number;
   totalOrders: number;
@@ -610,52 +585,57 @@ export function getPaymentStats(): {
   failedOrders: number;
   byCountry: Record<string, { count: number; total: number }>;
   byProvider: Record<string, { count: number; total: number }>;
-} {
-  const stats = db
-    .prepare(
-      `SELECT 
-         COUNT(*) as total,
-         SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END) as successful,
-         SUM(CASE WHEN status = 'pending' OR status = 'processing' THEN 1 ELSE 0 END) as pending,
-         SUM(CASE WHEN status = 'failed' OR status = 'cancelled' THEN 1 ELSE 0 END) as failed,
-         SUM(CASE WHEN status = 'succeeded' THEN amount ELSE 0 END) as collected
-       FROM payment_orders`
-    )
-    .get() as {
-      total: number;
-      successful: number;
-      pending: number;
-      failed: number;
-      collected: number;
-    };
+}> {
+  const stats = await db.select({
+    total: sql<number>`COUNT(*)`.mapWith(Number),
+    successful: sql<number>`SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END)`.mapWith(Number),
+    pending: sql<number>`SUM(CASE WHEN status IN ('pending', 'processing') THEN 1 ELSE 0 END)`.mapWith(Number),
+    failed: sql<number>`SUM(CASE WHEN status IN ('failed', 'cancelled') THEN 1 ELSE 0 END)`.mapWith(Number),
+    collected: sql<number>`SUM(CASE WHEN status = 'succeeded' THEN amount ELSE 0 END)`.mapWith(Number),
+  }).from(paymentOrders);
 
-  const successRate = stats.total > 0 ? (stats.successful / stats.total) * 100 : 0;
+  const total = stats[0]?.total ?? 0;
+  const successful = stats[0]?.successful ?? 0;
+  const pending = stats[0]?.pending ?? 0;
+  const failed = stats[0]?.failed ?? 0;
+  const collected = stats[0]?.collected ?? 0;
+
+  const successRate = total > 0 ? (successful / total) * 100 : 0;
 
   // By country (extract from phone number prefix)
-  const byCountryRows = db
-    .prepare(
-      `SELECT 
-         CASE 
-           WHEN phone_number LIKE '+237%' THEN 'Cameroun'
-           WHEN phone_number LIKE '+225%' THEN 'Côte d''Ivoire'
-           WHEN phone_number LIKE '+221%' THEN 'Sénégal'
-           WHEN phone_number LIKE '+254%' THEN 'Kenya'
-           WHEN phone_number LIKE '+250%' THEN 'Rwanda'
-           WHEN phone_number LIKE '+256%' THEN 'Ouganda'
-           WHEN phone_number LIKE '+229%' THEN 'Bénin'
-           WHEN phone_number LIKE '+243%' THEN 'Congo DR'
-           WHEN phone_number LIKE '+241%' THEN 'Gabon'
-           WHEN phone_number LIKE '+242%' THEN 'Congo'
-           WHEN phone_number LIKE '+232%' THEN 'Sierra Leone'
-           WHEN phone_number LIKE '+260%' THEN 'Zambie'
-           ELSE 'Autre'
-         END as country,
-         COUNT(*) as count,
-         SUM(CASE WHEN status = 'succeeded' THEN amount ELSE 0 END) as total
-       FROM payment_orders
-       GROUP BY country`
-    )
-    .all() as Array<{ country: string; count: number; total: number }>;
+  const byCountryRows = await db.select({
+    country: sql<string>`CASE
+      WHEN phone_number LIKE '+237%' THEN 'Cameroun'
+      WHEN phone_number LIKE '+225%' THEN 'Côte d'Ivoire'
+      WHEN phone_number LIKE '+221%' THEN 'Sénégal'
+      WHEN phone_number LIKE '+254%' THEN 'Kenya'
+      WHEN phone_number LIKE '+250%' THEN 'Rwanda'
+      WHEN phone_number LIKE '+256%' THEN 'Ouganda'
+      WHEN phone_number LIKE '+229%' THEN 'Bénin'
+      WHEN phone_number LIKE '+243%' THEN 'Congo DR'
+      WHEN phone_number LIKE '+241%' THEN 'Gabon'
+      WHEN phone_number LIKE '+242%' THEN 'Congo'
+      WHEN phone_number LIKE '+232%' THEN 'Sierra Leone'
+      WHEN phone_number LIKE '+260%' THEN 'Zambie'
+      ELSE 'Autre'
+    END`.mapWith(String),
+    count: sql<number>`COUNT(*)`.mapWith(Number),
+    total: sql<number>`SUM(CASE WHEN status = 'succeeded' THEN amount ELSE 0 END)`.mapWith(Number),
+  }).from(paymentOrders).groupBy(sql`CASE
+      WHEN phone_number LIKE '+237%' THEN 'Cameroun'
+      WHEN phone_number LIKE '+225%' THEN 'Côte d'Ivoire'
+      WHEN phone_number LIKE '+221%' THEN 'Sénégal'
+      WHEN phone_number LIKE '+254%' THEN 'Kenya'
+      WHEN phone_number LIKE '+250%' THEN 'Rwanda'
+      WHEN phone_number LIKE '+256%' THEN 'Ouganda'
+      WHEN phone_number LIKE '+229%' THEN 'Bénin'
+      WHEN phone_number LIKE '+243%' THEN 'Congo DR'
+      WHEN phone_number LIKE '+241%' THEN 'Gabon'
+      WHEN phone_number LIKE '+242%' THEN 'Congo'
+      WHEN phone_number LIKE '+232%' THEN 'Sierra Leone'
+      WHEN phone_number LIKE '+260%' THEN 'Zambie'
+      ELSE 'Autre'
+    END`);
 
   const byCountry: Record<string, { count: number; total: number }> = {};
   for (const row of byCountryRows) {
@@ -663,16 +643,11 @@ export function getPaymentStats(): {
   }
 
   // By provider
-  const byProviderRows = db
-    .prepare(
-      `SELECT 
-         json_extract(metadata, '$.provider') as provider,
-         COUNT(*) as count,
-         SUM(CASE WHEN status = 'succeeded' THEN amount ELSE 0 END) as total
-       FROM payment_orders
-       GROUP BY provider`
-    )
-    .all() as Array<{ provider: string; count: number; total: number }>;
+  const byProviderRows = await db.select({
+    provider: sql<string>`json_extract(metadata, '$.provider')`.mapWith(String),
+    count: sql<number>`COUNT(*)`.mapWith(Number),
+    total: sql<number>`SUM(CASE WHEN status = 'succeeded' THEN amount ELSE 0 END)`.mapWith(Number),
+  }).from(paymentOrders).groupBy(sql`json_extract(metadata, '$.provider')`);
 
   const byProvider: Record<string, { count: number; total: number }> = {};
   for (const row of byProviderRows) {
@@ -681,12 +656,12 @@ export function getPaymentStats(): {
   }
 
   return {
-    totalCollected: stats.collected || 0,
+    totalCollected: collected,
     successRate,
-    totalOrders: stats.total,
-    successfulOrders: stats.successful,
-    pendingOrders: stats.pending,
-    failedOrders: stats.failed,
+    totalOrders: total,
+    successfulOrders: successful,
+    pendingOrders: pending,
+    failedOrders: failed,
     byCountry,
     byProvider,
   };

@@ -4,6 +4,8 @@ import { db } from '../db.js';
 import type { Provider } from '../types.js';
 import { getSetting } from './settings.js';
 import { createChildLogger } from './logger.js';
+import { providers } from '../schema.js';
+import { eq } from 'drizzle-orm';
 
 const log = createChildLogger('ai');
 
@@ -15,15 +17,17 @@ export class AiError extends Error {
   }
 }
 
-export function getProvider(id: number | null): Provider | null {
-  const effectiveId = id ?? Number(getSetting('default_provider_id'));
+export async function getProvider(id: number | null): Promise<Provider | null> {
+  const effectiveId = id ?? Number(await getSetting('default_provider_id'));
   if (!effectiveId) return null;
-  const row = db.prepare('SELECT * FROM providers WHERE id = ?').get(effectiveId) as Provider | undefined;
-  return row && row.is_active ? row : null;
+  const row = await db.select().from(providers).where(eq(providers.id, effectiveId)).limit(1);
+  const r = row[0];
+  return r && r.is_active ? (r as Provider) : null;
 }
 
-export function getActiveProviders(): Provider[] {
-  return db.prepare('SELECT * FROM providers WHERE is_active = 1 ORDER BY id').all() as Provider[];
+export async function getActiveProviders(): Promise<Provider[]> {
+  const rows = await db.select().from(providers).where(eq(providers.is_active, true)).orderBy(providers.id);
+  return rows as Provider[];
 }
 
 export interface GenerateOptions {
@@ -44,11 +48,11 @@ export async function generateText(provider: Provider, opts: GenerateOptions): P
 
   if (!provider.api_key) {
     throw new AiError(
-      `Le fournisseur \u00ab ${provider.name} \u00bb n\u2019a pas de cl\u00e9 API configur\u00e9e. Renseignez-la depuis l\u2019espace administrateur.`
+      `Le fournisseur « ${provider.name} » n'a pas de clé API configurée. Renseignez-la depuis l'espace administrateur.`
     );
   }
 
-  // Timeout via AbortController — le signal est pass\u00e9 aux deux SDKs.
+  // Timeout via AbortController — le signal est passé aux deux SDKs.
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), AI_TIMEOUT_MS);
 
@@ -89,13 +93,13 @@ export async function generateText(provider: Provider, opts: GenerateOptions): P
       { signal: controller.signal }
     );
     const content = completion.choices[0]?.message?.content;
-    if (!content) throw new AiError('L\u2019IA a renvoy\u00e9 une r\u00e9ponse vide.');
+    if (!content) throw new AiError('L’IA a renvoyé une réponse vide.');
     return content.trim();
   } catch (err) {
     if (err instanceof AiError) throw err;
     if (err instanceof Error && err.name === 'AbortError') {
       throw new AiError(
-        `Le fournisseur IA \u00ab ${provider.name} \u00bb a d\u00e9pass\u00e9 le d\u00e9lai de ${AI_TIMEOUT_MS / 1000}s.`
+        `Le fournisseur IA « ${provider.name} » a dépassé le délai de ${AI_TIMEOUT_MS / 1000}s.`
       );
     }
     // H2 sécurité : ne jamais exposer le message brut du provider (il peut contenir
@@ -108,7 +112,7 @@ export async function generateText(provider: Provider, opts: GenerateOptions): P
       .replace(/\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/g, '[ip]') // IPs
       .slice(0, 200);
     log.error({ provider: provider.name, model, err: sanitized }, 'AI provider error.');
-    throw new AiError(`Erreur du fournisseur IA (\u00ab ${provider.name} \u00bb). Réessayez ou changez de modèle.`);
+    throw new AiError(`Erreur du fournisseur IA (« ${provider.name} »). Réessayez ou changez de modèle.`);
   } finally {
     clearTimeout(timeout);
   }

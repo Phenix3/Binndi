@@ -2,6 +2,8 @@ import { db } from '../db.js';
 import { parseVariantRow, normalizeFormatVariant, normFragment, type FormatVariantRow } from './conformity.js';
 import { isRejectionReason } from './acceptance.js';
 import type { EnrichmentKind, FormatVariant, InstitutionKind, RejectionReason, VariantCandidate, VariantEnrichmentGroup, VariantSuggestion } from '../types.js';
+import { docFormatVariants, deliveries, documents, documentTypes, users, variantSuggestions } from '../schema.js';
+import { eq, and, isNull, desc } from 'drizzle-orm';
 
 /**
  * Enrichissement semi-automatique des variants depuis les rejets (B4, phase 3) — VERROUILLÉ.
@@ -23,7 +25,6 @@ import type { EnrichmentKind, FormatVariant, InstitutionKind, RejectionReason, V
 
 /** Mots de liaison / verbes de wrapping (fr + en) : jamais en bordure d'un candidat. */
 const STOPWORDS = new Set([
-  // français — déterminants, pronoms, prépositions, conjonctions, auxiliaires
   'le', 'la', 'les', 'un', 'une', 'des', 'de', 'du', 'au', 'aux', 'a', 'à', 'et', 'ou', 'mais',
   'donc', 'or', 'ni', 'car', 'que', 'qui', 'quoi', 'dont', 'est', 'sont', 'était', 'etait',
   'être', 'etre', 'pas', 'ne', 'se', 'ce', 'cet', 'cette', 'ces', 'mon', 'ma', 'mes', 'ton',
@@ -34,7 +35,6 @@ const STOPWORDS = new Set([
   'doit', 'doivent', 'dois', 'faut', 'faudrait', 'manque', 'manquent', 'ajouter', 'ajoutez',
   'préciser', 'preciser', 'précisez', 'precisez', 'indiquer', 'indiquez', 'veuillez', 'merci',
   'souhaite', 'souhaitons', 'souhaiterais', 'aimerais', 'voulais', 'voudrais', 'besoin',
-  // anglais
   'the', 'a', 'an', 'and', 'or', 'but', 'of', 'to', 'in', 'for', 'with', 'on', 'at', 'by',
   'from', 'is', 'are', 'was', 'were', 'be', 'been', 'it', 'its', 'this', 'that', 'these',
   'those', 'i', 'you', 'he', 'she', 'we', 'they', 'my', 'your', 'his', 'her', 'our', 'their',
@@ -145,12 +145,9 @@ function existingSpecValues(spec: unknown, kind: EnrichmentKind): string[] {
 }
 
 /** Valeurs normalisées déjà appliquées à ce variant (audit `variant_suggestions`). */
-function appliedValues(variantId: number): { kind: EnrichmentKind; value: string }[] {
-  return (
-    db
-      .prepare('SELECT kind, value FROM variant_suggestions WHERE variant_id = ?')
-      .all(variantId) as { kind: string; value: string }[]
-  ).map((r) => ({ kind: r.kind as EnrichmentKind, value: normFragment(r.value) }));
+async function appliedValues(variantId: number): Promise<{ kind: EnrichmentKind; value: string }[]> {
+  const rows = await db.select({ kind: variantSuggestions.kind, value: variantSuggestions.value }).from(variantSuggestions).where(eq(variantSuggestions.variant_id, variantId));
+  return rows.map((r) => ({ kind: r.kind as EnrichmentKind, value: normFragment(r.value) }));
 }
 
 function toCandidate(kind: EnrichmentKind, value: string, frequency: number, existing: string[], applied: string[]): VariantCandidate {
@@ -165,21 +162,29 @@ function toCandidate(kind: EnrichmentKind, value: string, frequency: number, exi
  * `mentions` → mention, `pieces` → pièce jointe (n-grammes) ; `destinataire` → destinataire,
  * `registre` → formule de politesse (détail complet, distinct).
  */
-export function rejectionInsights(limit = 30): VariantEnrichmentGroup[] {
-  const rows = db
-    .prepare(
-      `SELECT dv.format_variant_id as variant_id, d.document_type_id, dt.name as type_name, d.country, d.region,
-              dv.rejection_reason, dv.details, dv.feedback_at,
-              v.country as v_country, v.region as v_region, v.institution_kind as v_institution_kind,
-              v.verified as v_verified, v.is_active as v_is_active, v.spec as v_spec
-       FROM deliveries dv
-       JOIN documents d ON d.id = dv.document_id
-       LEFT JOIN document_types dt ON dt.id = d.document_type_id
-       LEFT JOIN doc_format_variants v ON v.id = dv.format_variant_id
-       WHERE dv.accepted = 0 AND dv.rejection_reason IS NOT NULL
-       ORDER BY dv.id DESC`
-    )
-    .all() as unknown as RejectionRow[];
+export async function rejectionInsights(limit = 30): Promise<VariantEnrichmentGroup[]> {
+  const rows = await db.select({
+    variant_id: deliveries.format_variant_id,
+    document_type_id: documents.document_type_id,
+    type_name: documentTypes.name,
+    country: documents.country,
+    region: documents.region,
+    rejection_reason: deliveries.rejection_reason,
+    details: deliveries.details,
+    feedback_at: deliveries.feedback_at,
+    v_country: docFormatVariants.country,
+    v_region: docFormatVariants.region,
+    v_institution_kind: docFormatVariants.institution_kind,
+    v_verified: docFormatVariants.verified,
+    v_is_active: docFormatVariants.is_active,
+    v_spec: docFormatVariants.spec,
+  })
+    .from(deliveries)
+    .innerJoin(documents, eq(deliveries.document_id, documents.id))
+    .leftJoin(documentTypes, eq(documentTypes.id, documents.document_type_id))
+    .leftJoin(docFormatVariants, eq(docFormatVariants.id, deliveries.format_variant_id))
+    .where(and(eq(deliveries.accepted, 0), isNotNull(deliveries.rejection_reason)))
+    .orderBy(desc(deliveries.id));
 
   const groups = new Map<string, GroupAcc>();
   const keyOf = (r: RejectionRow) => (r.variant_id !== null ? `v:${r.variant_id}` : `n:${r.document_type_id}:${r.country ?? ''}`);
@@ -220,7 +225,7 @@ export function rejectionInsights(limit = 30): VariantEnrichmentGroup[] {
 
   const result: VariantEnrichmentGroup[] = [];
   for (const g of groups.values()) {
-    const applied = g.variant_id !== null ? appliedValues(g.variant_id) : [];
+    const applied = g.variant_id !== null ? await appliedValues(g.variant_id) : [];
     const appliedFor = (kind: EnrichmentKind) => applied.filter((a) => a.kind === kind).map((a) => a.value);
     const existingFor = (kind: EnrichmentKind) => existingSpecValues(g.spec, kind);
     const candidates: VariantCandidate[] = [];
@@ -233,7 +238,6 @@ export function rejectionInsights(limit = 30): VariantEnrichmentGroup[] {
     for (const c of extractCandidatePhrases(attachmentDetails)) {
       candidates.push(toCandidate('attachment', c.value, c.frequency, existingFor('attachment'), appliedFor('attachment')));
     }
-    // Destinataire / formule : le détail complet est la valeur candidate (l'admin relit avant d'adopter).
     const recipientDetails = [...new Set(g.detailsByReason.get('destinataire') ?? [])];
     for (const d of recipientDetails) {
       const freq = (g.detailsByReason.get('destinataire') ?? []).filter((x) => x === d).length;
@@ -278,9 +282,9 @@ const LIST_MAX = 20;
  * (dédup normalisée, 409 si déjà présente), destinataire/formule remplacés. Trace l'application
  * dans `variant_suggestions` (audit). Aucun appel automatique — uniquement via l'endpoint admin.
  */
-export function applyVariantSuggestion(variantId: number, kind: EnrichmentKind, value: string, adminId: number): { variant: FormatVariant; suggestion: VariantSuggestion } {
-  const row = db.prepare('SELECT * FROM doc_format_variants WHERE id = ?').get(variantId) as FormatVariantRow | undefined;
-  if (!row) throw new EnrichmentError('Variant introuvable.', 404);
+export async function applyVariantSuggestion(variantId: number, kind: EnrichmentKind, value: string, adminId: number): Promise<{ variant: FormatVariant; suggestion: VariantSuggestion }> {
+  const row = await db.select().from(docFormatVariants).where(eq(docFormatVariants.id, variantId)).limit(1);
+  if (!row[0]) throw new EnrichmentError('Variant introuvable.', 404);
   const clean = value.trim();
   if (!clean) throw new EnrichmentError('Valeur vide : rien à appliquer.', 400);
   if (!(kind in KIND_CAPS)) throw new EnrichmentError('Type de suggestion invalide.', 400);
@@ -290,7 +294,7 @@ export function applyVariantSuggestion(variantId: number, kind: EnrichmentKind, 
 
   let rawSpec: unknown = {};
   try {
-    rawSpec = JSON.parse(row.spec || '{}');
+    rawSpec = JSON.parse(row[0].spec || '{}');
   } catch {
     /* spec corrompue → défauts via normalizeFormatVariant */
   }
@@ -312,17 +316,16 @@ export function applyVariantSuggestion(variantId: number, kind: EnrichmentKind, 
     spec.closing = clean;
   }
 
-  const run = db.transaction(() => {
-    db.prepare(`UPDATE doc_format_variants SET spec = ?, updated_at = datetime('now') WHERE id = ?`).run(JSON.stringify(normalizeFormatVariant(spec)), variantId);
-    const info = db.prepare('INSERT INTO variant_suggestions (variant_id, kind, value, applied_by) VALUES (?,?,?,?)').run(variantId, kind, clean, adminId);
-    return Number(info.lastInsertRowid);
+  await db.transaction(async (tx) => {
+    await tx.update(docFormatVariants).set({ spec: normalizeFormatVariant(spec), updated_at: new Date() }).where(eq(docFormatVariants.id, variantId));
+    await tx.insert(variantSuggestions).values({ variant_id: variantId, kind, value: clean, applied_by: adminId });
   });
-  const suggestionId = run();
 
-  const updated = db.prepare('SELECT * FROM doc_format_variants WHERE id = ?').get(variantId) as FormatVariantRow;
+  const updated = await db.select().from(docFormatVariants).where(eq(docFormatVariants.id, variantId)).limit(1);
+  const suggestion = await db.select().from(variantSuggestions).where(eq(variantSuggestions.variant_id, variantId)).orderBy(desc(variantSuggestions.id)).limit(1);
+
   return {
-    variant: parseVariantRow(updated),
-    suggestion: db.prepare('SELECT * FROM variant_suggestions WHERE id = ?').get(suggestionId) as VariantSuggestion,
+    variant: parseVariantRow(updated[0] as FormatVariantRow),
+    suggestion: suggestion[0] as VariantSuggestion,
   };
 }
-

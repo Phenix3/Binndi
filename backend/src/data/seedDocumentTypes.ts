@@ -2,6 +2,8 @@ import { db } from '../db.js';
 import { COUNTRIES, REGIONS } from './countries.js';
 import { DEFAULT_TEMPLATE_CONFIG, normalizeTemplateConfig, PRESET_ORDERS } from '../services/templateConfig.js';
 import type { FieldConfig, TemplateConfig } from '../types.js';
+import { documentTypes, agents } from '../schema.js';
+import { eq, sql } from 'drizzle-orm';
 
 interface SeedDocType {
   name: string;
@@ -13,7 +15,6 @@ interface SeedDocType {
   system_prompt: string;
   output_format: 'markdown' | 'plain';
   template?: 'letter' | 'generic';
-  // Mise en page propre au type : police, ordre des blocs et marges du gabarit.
   template_config: TemplateConfig;
   writer_slug: string | null;
   reviewer_slug: string | null;
@@ -341,61 +342,54 @@ const DOC_TYPES: SeedDocType[] = [
   },
 ];
 
-export function seedDocumentTypes() {
-  backfillDocumentTypeTemplateConfigs();
+export async function seedDocumentTypes(): Promise<void> {
+  await backfillDocumentTypeTemplateConfigs();
 
-  const count = (db.prepare('SELECT COUNT(*) as c FROM document_types').get() as { c: number }).c;
-  if (count > 0) return;
+  const count = await db.select({ count: sql`count()` }).from(documentTypes);
+  if (Number(count[0]?.count) > 0) return;
 
-  const writerBySlug = new Map(
-    (db.prepare('SELECT id, slug FROM agents').all() as { id: number; slug: string }[]).map((a) => [a.slug, a.id])
-  );
+  const agentRows = await db.select({ id: agents.id, slug: agents.slug }).from(agents);
+  const writerBySlug = new Map(agentRows.map((a) => [a.slug, a.id]));
 
-  const stmt = db.prepare(
-    `INSERT INTO document_types (name, slug, description, category, icon, regions, countries, credits_cost, fields, system_prompt, output_format, template, template_config, language, writer_agent_id, reviewer_agent_id, localizer_agent_id, is_active)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)`
-  );
-
-  const allRegions = JSON.stringify(REGIONS_NAMES());
-  const allCountries = JSON.stringify(COUNTRIES_NAMES());
+  const allRegions = JSON.stringify(REGIONS.map((r) => r.code));
+  const allCountries = JSON.stringify(COUNTRIES.map((c) => c.name));
 
   for (const dt of DOC_TYPES) {
-    stmt.run(
-      dt.name,
-      dt.slug,
-      dt.description,
-      dt.category,
-      dt.icon,
-      allRegions,
-      allCountries,
-      3,
-      JSON.stringify(dt.fields),
-      dt.system_prompt,
-      dt.output_format,
-      dt.template ?? 'letter',
-      JSON.stringify(normalizeTemplateConfig(dt.template_config, dt.template ?? 'letter')),
-      'fr',
-      dt.writer_slug ? (writerBySlug.get(dt.writer_slug) ?? null) : null,
-      dt.reviewer_slug ? (writerBySlug.get(dt.reviewer_slug) ?? null) : null,
-      writerBySlug.get('adaptateur-regional') ?? null
-    );
+    await db.insert(documentTypes).values({
+      name: dt.name,
+      slug: dt.slug,
+      description: dt.description,
+      category: dt.category,
+      icon: dt.icon,
+      regions: JSON.parse(allRegions),
+      countries: JSON.parse(allCountries),
+      credits_cost: 3,
+      fields: dt.fields as unknown as Record<string, unknown>,
+      system_prompt: dt.system_prompt,
+      output_format: dt.output_format,
+      template: dt.template ?? 'letter',
+      template_config: normalizeTemplateConfig(dt.template_config, dt.template ?? 'letter') as Record<string, unknown>,
+      language: 'fr',
+      writer_agent_id: dt.writer_slug ? (writerBySlug.get(dt.writer_slug) ?? null) : null,
+      reviewer_agent_id: dt.reviewer_slug ? (writerBySlug.get(dt.reviewer_slug) ?? null) : null,
+      localizer_agent_id: writerBySlug.get('adaptateur-regional') ?? null,
+      is_active: true,
+    });
   }
 }
 
 /**
  * Applique les préréglages de mise en page (template_config) aux types de documents
  * déjà présents en base dont le slug correspond à un type préchargé.
- *
- * Seules les lignes encore au gabarit par défaut (config « {} » non personnalisée) sont
- * mises à jour, afin de ne pas écraser les réglages effectués via l'espace administrateur.
  */
-export function backfillDocumentTypeTemplateConfigs() {
-  const rows = db.prepare('SELECT id, slug, template, template_config FROM document_types').all() as {
-    id: number;
-    slug: string;
-    template: string;
-    template_config: string;
-  }[];
+export async function backfillDocumentTypeTemplateConfigs(): Promise<void> {
+  const rows = await db.select({
+    id: documentTypes.id,
+    slug: documentTypes.slug,
+    template: documentTypes.template,
+    template_config: documentTypes.template_config,
+  }).from(documentTypes);
+
   const presets = new Map(DOC_TYPES.map((dt) => [dt.slug, dt.template_config]));
   const defaults = new Map(
     (Object.keys(DEFAULT_TEMPLATE_CONFIG) as string[]).map((template) => [
@@ -403,14 +397,16 @@ export function backfillDocumentTypeTemplateConfigs() {
       JSON.stringify(normalizeTemplateConfig({}, template)),
     ])
   );
-  const update = db.prepare('UPDATE document_types SET template_config = ? WHERE id = ?');
+
   for (const row of rows) {
     const preset = presets.get(row.slug);
     if (!preset) continue;
     const template = row.template ?? 'letter';
-    const stored = JSON.stringify(normalizeTemplateConfig(JSON.parse(row.template_config || '{}'), template));
+    const stored = JSON.stringify(normalizeTemplateConfig((row.template_config as Record<string, unknown>) || {}, template));
     if (stored === defaults.get(template)) {
-      update.run(JSON.stringify(normalizeTemplateConfig(preset, template)), row.id);
+      await db.update(documentTypes)
+        .set({ template_config: normalizeTemplateConfig(preset, template) as Record<string, unknown> })
+        .where(eq(documentTypes.id, row.id));
     }
   }
 }

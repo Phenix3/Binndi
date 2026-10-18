@@ -100,7 +100,7 @@ router.post('/initiate', requireAuth, async (req: Request, res: Response) => {
 // GET /api/payments/:id/status — Check payment status
 // ──────────────────────────────────────────────────────────────────
 
-router.get('/:id/status', requireAuth, (req: Request, res: Response) => {
+router.get('/:id/status', requireAuth, async (req: Request, res: Response) => {
   const { userId } = req as Request & { userId: number };
   const orderId = parseInt(req.params.id, 10);
 
@@ -108,7 +108,7 @@ router.get('/:id/status', requireAuth, (req: Request, res: Response) => {
     return res.status(400).json({ error: 'ID invalide' });
   }
 
-  const status = getPaymentStatus(orderId, userId);
+  const status = await getPaymentStatus(orderId, userId);
 
   if (!status) {
     return res.status(404).json({ error: 'Commande introuvable' });
@@ -138,8 +138,8 @@ router.post('/webhook/kpay', async (req: Request, res: Response) => {
 
     // K-PAY expects this specific response format
     res.json({
-      tid: req.body.tid || '',
-      refid: req.body.refid || '',
+      tid: (req.body as Record<string, unknown>).tid || '',
+      refid: (req.body as Record<string, unknown>).refid || '',
       reply: 'OK',
     });
   } catch (error) {
@@ -149,7 +149,7 @@ router.post('/webhook/kpay', async (req: Request, res: Response) => {
 });
 
 // ──────────────────────────────────────────────────────────────────
-// POST /api/payments/:id/check — Manually check status with K-PAY
+// GET /api/payments/:id/check — Manually check status with K-PAY
 // ──────────────────────────────────────────────────────────────────
 
 router.get('/:id/check', requireAuth, async (req: Request, res: Response) => {
@@ -160,7 +160,7 @@ router.get('/:id/check', requireAuth, async (req: Request, res: Response) => {
     return res.status(400).json({ error: 'ID invalide' });
   }
 
-  const status = getPaymentStatus(orderId, userId);
+  const status = await getPaymentStatus(orderId, userId);
 
   if (!status) {
     return res.status(404).json({ error: 'Commande introuvable' });
@@ -181,12 +181,12 @@ router.get('/:id/check', requireAuth, async (req: Request, res: Response) => {
 // GET /api/payments — List user's payment history
 // ──────────────────────────────────────────────────────────────────
 
-router.get('/', requireAuth, (req: Request, res: Response) => {
+router.get('/', requireAuth, async (req: Request, res: Response) => {
   const { userId } = req as Request & { userId: number };
   const limit = parseInt(req.query.limit as string) || 20;
   const offset = parseInt(req.query.offset as string) || 0;
 
-  const { orders, total } = listPaymentOrders({ userId, limit, offset });
+  const { orders, total } = await listPaymentOrders({ userId, limit, offset });
 
   res.json({ orders, total, limit, offset });
 });

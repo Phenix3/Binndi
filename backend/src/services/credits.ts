@@ -1,74 +1,77 @@
 import { db } from '../db.js';
+import { users, transactions } from '../schema.js';
+import { eq } from 'drizzle-orm';
 
-export function getBalance(userId: number): number {
-  const row = db.prepare('SELECT credits FROM users WHERE id = ?').get(userId) as { credits: number } | undefined;
-  return row?.credits ?? 0;
+export async function getBalance(userId: number): Promise<number> {
+  const row = await db.select({ credits: users.credits }).from(users).where(eq(users.id, userId)).limit(1);
+  return row[0]?.credits ?? 0;
 }
 
-export function creditUser(userId: number, amount: number, type: 'purchase' | 'bonus' | 'refund', description: string, reference?: string) {
-  db.transaction(() => {
-    db.prepare('UPDATE users SET credits = credits + ? WHERE id = ?').run(amount, userId);
-    db.prepare('INSERT INTO transactions (user_id, amount, type, description, reference) VALUES (?,?,?,?,?)').run(
-      userId,
+export async function creditUser(userId: number, amount: number, type: 'purchase' | 'bonus' | 'refund', description: string, reference?: string): Promise<void> {
+  await db.transaction(async (tx) => {
+    await tx.update(users).set({ credits: users.credits + amount }).where(eq(users.id, userId));
+    await tx.insert(transactions).values({
+      user_id: userId,
       amount,
       type,
       description,
-      reference ?? null
-    );
-  })();
+      reference: reference ?? null,
+    });
+  });
 }
 
-export function debitUser(userId: number, amount: number, description: string) {
-  db.transaction(() => {
-    db.prepare('UPDATE users SET credits = credits - ? WHERE id = ?').run(amount, userId);
-    db.prepare('INSERT INTO transactions (user_id, amount, type, description) VALUES (?,?,?,?)').run(
-      userId,
-      -amount,
-      'charge',
-      description
-    );
-  })();
+export async function debitUser(userId: number, amount: number, description: string): Promise<void> {
+  await db.transaction(async (tx) => {
+    await tx.update(users).set({ credits: users.credits - amount }).where(eq(users.id, userId));
+    await tx.insert(transactions).values({
+      user_id: userId,
+      amount: -amount,
+      type: 'charge',
+      description,
+    });
+  });
 }
 
-export function refundUser(userId: number, amount: number, description: string) {
-  db.transaction(() => {
-    db.prepare('UPDATE users SET credits = credits + ? WHERE id = ?').run(amount, userId);
-    db.prepare('INSERT INTO transactions (user_id, amount, type, description) VALUES (?,?,?,?)').run(
-      userId,
+export async function refundUser(userId: number, amount: number, description: string): Promise<void> {
+  await db.transaction(async (tx) => {
+    await tx.update(users).set({ credits: users.credits + amount }).where(eq(users.id, userId));
+    await tx.insert(transactions).values({
+      user_id: userId,
       amount,
-      'refund',
-      description
-    );
-  })();
+      type: 'refund',
+      description,
+    });
+  });
 }
 
-export function hasSufficientCredits(userId: number, amount: number): boolean {
-  return getBalance(userId) >= amount;
+export async function hasSufficientCredits(userId: number, amount: number): Promise<boolean> {
+  const balance = await getBalance(userId);
+  return balance >= amount;
 }
 
 /**
- * Débit atomique : vérifie le solde ET débite dans la même transaction SQLite.
+ * Débit atomique : vérifie le solde ET débite dans la même transaction PostgreSQL.
  * Évite la race condition TOCTOU entre hasSufficientCredits() et debitUser().
  * Retourne true si le débit a réussi, false si solde insuffisant (aucun effet de bord).
  */
-export function debitUserAtomic(userId: number, amount: number, description: string): boolean {
+export async function debitUserAtomic(userId: number, amount: number, description: string): Promise<boolean> {
   let success = false;
-  db.transaction(() => {
-    const row = db.prepare('SELECT credits FROM users WHERE id = ?').get(userId) as { credits: number } | undefined;
-    if (!row || row.credits < amount) return; // rollback automatique
-    db.prepare('UPDATE users SET credits = credits - ? WHERE id = ?').run(amount, userId);
-    db.prepare("INSERT INTO transactions (user_id, amount, type, description) VALUES (?,?, 'charge', ?)").run(
-      userId,
-      -amount,
-      description
-    );
+  await db.transaction(async (tx) => {
+    const row = await tx.select({ credits: users.credits }).from(users).where(eq(users.id, userId)).limit(1);
+    if (!row[0] || row[0].credits < amount) return; // rollback automatique
+    await tx.update(users).set({ credits: users.credits - amount }).where(eq(users.id, userId));
+    await tx.insert(transactions).values({
+      user_id: userId,
+      amount: -amount,
+      type: 'charge',
+      description,
+    });
     success = true;
-  })();
+  });
   return success;
 }
 
-export function listTransactions(userId: number, limit = 50): unknown[] {
-  return db
-    .prepare('SELECT * FROM transactions WHERE user_id = ? ORDER BY id DESC LIMIT ?')
-    .all(userId, limit);
+export async function listTransactions(userId: number, limit = 50): Promise<unknown[]> {
+  const rows = await db.select().from(transactions).where(eq(transactions.user_id, userId)).orderBy(transactions.id).limit(limit);
+  return rows;
 }

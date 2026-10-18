@@ -80,14 +80,14 @@ export function parseReworkResponse(raw: string): ReworkResponse {
   try {
     parsed = JSON.parse(cleaned);
   } catch {
-    throw new AiError('Réponse de l\'IA invalide : enveloppe JSON attendue par le harness de modification.');
+    throw new AiError('Réponse de l’IA invalide : enveloppe JSON attendue par le harness de modification.');
   }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    throw new AiError('Réponse de l\'IA invalide : structure JSON non conforme.');
+    throw new AiError('Réponse de l’IA invalide : structure JSON non conforme.');
   }
   const accepted = (parsed as { accepted?: unknown }).accepted;
   if (typeof accepted !== 'boolean') {
-    throw new AiError('Réponse de l\'IA invalide : champ « accepted » manquant ou non booléen.');
+    throw new AiError('Réponse de l’IA invalide : champ « accepted » manquant ou non booléen.');
   }
   if (!accepted) {
     const reason = (parsed as { reason?: unknown }).reason;
@@ -215,8 +215,8 @@ function buildReworkUserPrompt(ctx: ReworkContext): string {
  * réutilisés.
  */
 export async function runRework(ctx: ReworkContext): Promise<{ content: string; trace: { agent: string; model: string }[] }> {
-  const writer = getAgent(ctx.type.writer_agent_id);
-  const provider = writer ? getProvider(writer.provider_id) : getProvider(null);
+  const writer = await getAgent(ctx.type.writer_agent_id);
+  const provider = writer ? await getProvider(writer.provider_id) : await getProvider(null);
   if (!provider) {
     throw new AiError(
       'Aucun fournisseur IA actif pour la modification de document. Configurez un fournisseur depuis l\'espace administrateur.'

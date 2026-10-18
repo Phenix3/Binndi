@@ -1,6 +1,8 @@
 import { db } from '../db.js';
 import { encrypt, decrypt } from './crypto.js';
 import type { Currency, Settings } from '../types.js';
+import { settings, currencies } from '../schema.js';
+import { eq, desc, asc } from 'drizzle-orm';
 
 // Clés dont la valeur est chiffrée au repos (AES-256-GCM).
 const SENSITIVE_KEYS = ['smtp_pass', 'kpay_password', 'kpay_webhook_secret'];
@@ -33,56 +35,60 @@ const DEFAULTS: Record<string, string> = {
   ]),
 };
 
-export function getSetting(key: string): string | null {
-  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined;
-  if (row) return SENSITIVE_KEYS.includes(key) ? decrypt(row.value) : row.value;
+export async function getSetting(key: string): Promise<string | null> {
+  const row = await db.select({ value: settings.value }).from(settings).where(eq(settings.key, key)).limit(1);
+  if (row[0]) return SENSITIVE_KEYS.includes(key) ? decrypt(row[0].value) : row[0].value;
   if (key in DEFAULTS) return DEFAULTS[key];
   return null;
 }
 
-export function setSetting(key: string, value: string) {
+export async function setSetting(key: string, value: string): Promise<void> {
   const stored = SENSITIVE_KEYS.includes(key) ? encrypt(value) : value;
-  db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, stored);
+  await db.insert(settings).values({ key, value: stored }).onConflictDoUpdate({
+    target: settings.key,
+    set: { value: stored },
+  });
 }
 
-export function getCurrency(code: string): Currency | null {
-  const row = db.prepare('SELECT * FROM currencies WHERE code = ?').get(code) as Currency | undefined;
-  if (!row) return null;
-  return { ...row, is_active: Boolean(row.is_active) };
+export async function getCurrency(code: string): Promise<Currency | null> {
+  const row = await db.select().from(currencies).where(eq(currencies.code, code)).limit(1);
+  if (!row[0]) return null;
+  return { ...row[0], is_active: Boolean(row[0].is_active) };
 }
 
-export function listCurrencies(activeOnly = false): Currency[] {
-  const rows = db
-    .prepare(activeOnly ? 'SELECT * FROM currencies WHERE is_active = 1 ORDER BY name' : 'SELECT * FROM currencies ORDER BY name')
-    .all() as Currency[];
+export async function listCurrencies(activeOnly = false): Promise<Currency[]> {
+  const query = db.select().from(currencies);
+  const rows = activeOnly
+    ? await query.where(eq(currencies.is_active, true)).orderBy(asc(currencies.name))
+    : await query.orderBy(asc(currencies.name));
   return rows.map((r) => ({ ...r, is_active: Boolean(r.is_active) }));
 }
 
-export function getSettings(): Settings {
-  const currencyCode = getSetting('currency') ?? 'XOF';
+export async function getSettings(): Promise<Settings> {
+  const currencyCode = (await getSetting('currency')) ?? 'XOF';
   return {
-    site_name: getSetting('site_name') ?? '',
-    site_tagline: getSetting('site_tagline') ?? '',
-    default_provider_id: toNullableInt(getSetting('default_provider_id')),
-    default_writer_agent_id: toNullableInt(getSetting('default_writer_agent_id')),
-    default_reviewer_agent_id: toNullableInt(getSetting('default_reviewer_agent_id')),
-    registration_bonus_credits: toFloat(getSetting('registration_bonus_credits')),
-    min_credits_for_generation: toFloat(getSetting('min_credits_for_generation')),
-    rework_refusal_block_threshold: toFloat(getSetting('rework_refusal_block_threshold')),
-    rework_refusal_grace_refusals: toFloat(getSetting('rework_refusal_grace_refusals')),
-    rework_refusal_grace_days: toFloat(getSetting('rework_refusal_grace_days')),
-    rework_refusal_grace_alert_days: toFloat(getSetting('rework_refusal_grace_alert_days')),
-    conformity_autofix: getSetting('conformity_autofix') === '1',
-    acceptance_reminder_days: toFloat(getSetting('acceptance_reminder_days')),
-    mail_enabled: getSetting('mail_enabled') === '1',
-    smtp_host: getSetting('smtp_host') ?? '',
-    smtp_port: toFloat(getSetting('smtp_port')) || 587,
-    smtp_user: getSetting('smtp_user') ?? '',
+    site_name: (await getSetting('site_name')) ?? '',
+    site_tagline: (await getSetting('site_tagline')) ?? '',
+    default_provider_id: toNullableInt(await getSetting('default_provider_id')),
+    default_writer_agent_id: toNullableInt(await getSetting('default_writer_agent_id')),
+    default_reviewer_agent_id: toNullableInt(await getSetting('default_reviewer_agent_id')),
+    registration_bonus_credits: toFloat(await getSetting('registration_bonus_credits')),
+    min_credits_for_generation: toFloat(await getSetting('min_credits_for_generation')),
+    rework_refusal_block_threshold: toFloat(await getSetting('rework_refusal_block_threshold')),
+    rework_refusal_grace_refusals: toFloat(await getSetting('rework_refusal_grace_refusals')),
+    rework_refusal_grace_days: toFloat(await getSetting('rework_refusal_grace_days')),
+    rework_refusal_grace_alert_days: toFloat(await getSetting('rework_refusal_grace_alert_days')),
+    conformity_autofix: (await getSetting('conformity_autofix')) === '1',
+    acceptance_reminder_days: toFloat(await getSetting('acceptance_reminder_days')),
+    mail_enabled: (await getSetting('mail_enabled')) === '1',
+    smtp_host: (await getSetting('smtp_host')) ?? '',
+    smtp_port: toFloat(await getSetting('smtp_port')) || 587,
+    smtp_user: (await getSetting('smtp_user')) ?? '',
     // smtp_pass : volontairement absent (écriture seule, jamais renvoyé)
-    smtp_from: getSetting('smtp_from') ?? '',
+    smtp_from: (await getSetting('smtp_from')) ?? '',
     currency: currencyCode,
-    currency_info: getCurrency(currencyCode),
-    pricing_tiers: parseTiers(getSetting('pricing_tiers')),
+    currency_info: await getCurrency(currencyCode),
+    pricing_tiers: parseTiers(await getSetting('pricing_tiers')),
   };
 }
 
