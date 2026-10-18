@@ -136,6 +136,18 @@ La couche d'acceptation : base de **formats institutionnels par pays** (gabarits
 - **Couverture** : 12 pays (Bénin, Cameroun, Côte d'Ivoire, Congo, Congo-Brazzaville, Gabon, Kenya, Rwanda, Sénégal, Sierra Leone, Ouganda, Zambie), 23 opérateurs.
 - **Prochaine étape** : configurer les clés K-PAY en sandbox, tester end-to-end, puis go live.
 
+## 11. Avancement (approche C — plateforme B2B / API)
+
+- **Spec** : `docs/superpower/specs/SPEC-approche-c-plateforme-b2b.md`
+- **Plan** : `docs/superpower/plans/PLAN-approche-c-plateforme-b2b.md`
+- **Statut Phase 1 (multi-tenant) : IMPLÉMENTÉ** — tables `tenants`, `tenant_users`, `api_keys`, `usage_counters`, `webhook_deliveries` + colonne `tenant_id` sur 17 tables métier + index. Suite `verifyTenant.ts` (21/21).
+- **Statut Phase 2 (auth API par clé) : IMPLÉMENTÉ** — `tenant/apiKey.ts` (génération `ak_live_`, hash bcrypt, vérification, rotation) + `middleware/apiAuth.ts` (Bearer → tenantId). Suite `verifyApiAuth.ts` (9/9).
+- **Statut Phase 3 (routes B2B) : IMPLÉMENTÉ** — routes `/api/v1` (documents, formats, usage, keys) + montage dans `index.ts`. Suite `verifyApi.ts` (12/12).
+- **Statut Phase 4 (quotas & facturation) : IMPLÉMENTÉ** — `services/billing.ts` (consommation quotas documents/reworks/credits, reset mensuel cron), routes `/api/v1/billing/*` (check, usage, checkout Stripe simulé, webhook Stripe). Suite `verifyBilling.ts` (12/12).
+- **Statut Phase 5 (webhooks sortants) : IMPLÉMENTÉ** — `services/webhooks.ts` (dispatch HMAC-SHA256 + retry exponentiel 5 tentatives), routes `/api/v1/webhooks/*` (config, emit, deliveries, replay). Suite `verifyWebhooks.ts` (10/10).
+- **Statut Phase 6 (portail tenant frontend) : IMPLÉMENTÉ** — `frontend/src/pages/tenant/*` (dashboard, documents, formats, api-keys, usage, settings), `lib/apiTenant.ts` (client API clé Bearer), `lib/tenantStore.tsx` (auth contexte React), routes `/tenant/*`. Typecheck frontend OK.
+- **Prochaine phase** : Phase 7 (migration Postgres).
+
 ## 10. Sécurité & Confidentialité (transversal)
 
 - **Spec** : `docs/superpower/specs/SPEC-securite-confidentialite.md` (49 contrôles, 6 critiques).

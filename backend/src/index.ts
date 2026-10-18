@@ -15,10 +15,12 @@ import paymentRoutes from './routes/payments.js';
 import userGdprRoutes from './routes/user.js';
 import userRoutes from './routes/users.js';
 import adminRoutes from './routes/admin.js';
+import apiRoutes from './routes/api/index.js';
 import { sweepGraceExpirations } from './services/notifications.js';
 import { sweepAcceptanceReminders } from './services/acceptance.js';
 import { expirePendingPayments } from './services/payment.js';
 import { runRetentionSweep } from './services/retention.js';
+import { resetMonthlyUsage } from './services/billing.js';
 import { globalLimiter, authLimiter, registerLimiter, adminLimiter } from './middleware/rateLimit.js';
 
 const log = logger.child({ module: 'startup' });
@@ -124,6 +126,7 @@ app.use('/api/payments', paymentRoutes);
 app.use('/api/user', userGdprRoutes);
 app.use('/api/admin/users', adminLimiter, userRoutes);
 app.use('/api/admin', adminLimiter, adminRoutes);
+app.use('/api/v1', apiRoutes);
 
 app.use((req, res) => {
   res.status(404).json({ error: `Route introuvable : ${req.method} ${req.path}` });
@@ -133,6 +136,27 @@ app.use((err: Error, _req: express.Request, res: express.Response, _next: expres
   log.error({ err }, 'Erreur non gérée');
   res.status(500).json({ error: 'Erreur interne du serveur' });
 });
+
+// Balayage de reset mensuel des quotas d'usage (1er du mois, 00:05 UTC).
+// Au démarrage puis tous les jours à minuit UTC (vérifie le jour dans la fonction).
+// Ne lève jamais (fire-and-forget).
+const MONTHLY_RESET_INTERVAL_MS = 24 * 60 * 60 * 1000;
+function runMonthlyReset() {
+  try {
+    const now = new Date();
+    // Exécuter uniquement le 1er du mois à minuit UTC
+    if (now.getUTCDate() === 1 && now.getUTCHours() === 0 && now.getUTCMinutes() < 30) {
+      const result = resetMonthlyUsage();
+      if (result.resetCount > 0) {
+        log.info({ count: result.resetCount }, 'Reset mensuel des compteurs d\'usage.');
+      }
+    }
+  } catch (err) {
+    log.error({ err }, 'Échec du reset mensuel des quotas.');
+  }
+}
+runMonthlyReset();
+setInterval(runMonthlyReset, MONTHLY_RESET_INTERVAL_MS);
 
 app.listen(config.port, config.host, () => {
   log.info({ host: config.host, port: config.port, env: config.nodeEnv }, 'AfroDocs API en écoute.');

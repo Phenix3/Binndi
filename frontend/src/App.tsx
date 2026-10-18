@@ -30,6 +30,17 @@ import AdminPayments from './pages/admin/AdminPayments';
 import AdminAuditLogs from './pages/admin/AdminAuditLogs';
 import AdminLayout from './pages/admin/AdminLayout';
 
+// Tenant (Approche C — B2B)
+import { TenantAuthProvider, useTenantAuth } from './lib/tenantStore';
+import TenantLayout from './pages/tenant/TenantLayout';
+import TenantLogin from './pages/tenant/TenantLogin';
+import TenantDashboard from './pages/tenant/TenantDashboard';
+import TenantDocuments from './pages/tenant/TenantDocuments';
+import TenantFormats from './pages/tenant/TenantFormats';
+import TenantApiKeys from './pages/tenant/TenantApiKeys';
+import TenantUsage from './pages/tenant/TenantUsage';
+import TenantSettings from './pages/tenant/TenantSettings';
+
 function FullScreenLoader() {
   const { t } = useTranslation();
   return (
@@ -48,6 +59,14 @@ function Protected({ children, admin }: { children: React.ReactNode; admin?: boo
   if (loading) return <FullScreenLoader />;
   if (!user) return <Navigate to="/login" state={{ from: location.pathname }} replace />;
   if (admin && user.role !== 'admin') return <Navigate to="/dashboard" replace />;
+  return <>{children}</>;
+}
+
+function ProtectedTenant({ children }: { children: React.ReactNode }) {
+  const { user, tenant, loading } = useTenantAuth();
+  const location = useLocation();
+  if (loading) return <FullScreenLoader />;
+  if (!user || !tenant) return <Navigate to="/tenant/login" state={{ from: location.pathname }} replace />;
   return <>{children}</>;
 }
 
@@ -132,6 +151,29 @@ export default function App() {
         <Route path="payments" element={<AdminPayments />} />
         <Route path="audit-logs" element={<AdminAuditLogs />} />
         <Route path="settings" element={<AdminSettings />} />
+      </Route>
+
+      {/* Routes tenant (Approche C — B2B) */}
+      <Route
+        path="/tenant/login"
+        element={<TenantLogin />}
+      />
+      <Route
+        path="/tenant"
+        element={
+          <TenantAuthProvider>
+            <ProtectedTenant>
+              <TenantLayout />
+            </ProtectedTenant>
+          </TenantAuthProvider>
+        }
+      >
+        <Route index element={<TenantDashboard />} />
+        <Route path="documents" element={<TenantDocuments />} />
+        <Route path="formats" element={<TenantFormats />} />
+        <Route path="api-keys" element={<TenantApiKeys />} />
+        <Route path="usage" element={<TenantUsage />} />
+        <Route path="settings" element={<TenantSettings />} />
       </Route>
 
       <Route path="*" element={<Navigate to="/" replace />} />

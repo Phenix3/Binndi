@@ -255,6 +255,68 @@ export interface AuthenticatedRequest {
   role: Role;
 }
 
+// ---------- Approche C : multi-tenant ----------
+
+export type TenantPlan = 'trial' | 'starter' | 'pro' | 'enterprise';
+export type TenantStatus = 'trial' | 'active' | 'suspended';
+export type TenantRole = 'owner' | 'admin' | 'member';
+export type TenantWebhookEvent = 'document.generated' | 'document.rework_refused' | 'document.delivered' | 'document.expired' | 'quota.threshold';
+
+export interface Tenant {
+  id: number;
+  name: string;
+  slug: string;
+  plan: TenantPlan;
+  status: TenantStatus;
+  quota_documents_month: number;
+  quota_credits_month: number;
+  stripe_customer_id: string | null;
+  webhook_url: string | null;
+  webhook_secret: string | null;
+  created_at: string;
+}
+
+export interface TenantUser {
+  tenant_id: number;
+  user_id: number;
+  role: TenantRole;
+  created_at: string;
+}
+
+export interface ApiKey {
+  id: number;
+  tenant_id: number;
+  name: string;
+  key_prefix: string;
+  key_hash: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+}
+
+export interface UsageCounter {
+  id: number;
+  tenant_id: number;
+  period: string; // 'YYYY-MM'
+  documents_used: number;
+  rework_used: number;
+  credits_used: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WebhookDelivery {
+  id: number;
+  tenant_id: number;
+  event: string;
+  payload: string;
+  status: 'pending' | 'delivered' | 'failed';
+  attempts: number;
+  last_attempt_at: string | null;
+  last_error: string | null;
+  created_at: string;
+}
+
 // ---------- Boucle d'acceptation (B4) ----------
 
 /** Motifs de rejet fermés (code verrouillé) — voir services/acceptance.ts. */

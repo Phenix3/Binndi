@@ -416,3 +416,123 @@ export interface AuditLog {
   user_name: string | null;
   user_email: string | null;
 }
+
+// ---------- Tenant (Approche C — B2B) ----------
+
+export type TenantPlan = 'trial' | 'starter' | 'pro' | 'enterprise';
+export type TenantStatus = 'trial' | 'active' | 'suspended';
+export type TenantRole = 'owner' | 'admin' | 'member';
+
+export interface Tenant {
+  id: number;
+  name: string;
+  slug: string;
+  plan: TenantPlan;
+  status: TenantStatus;
+  quota_documents_month: number;
+  quota_credits_month: number;
+  stripe_customer_id: string | null;
+  webhook_url: string | null;
+  webhook_secret: string | null;
+  created_at: string;
+}
+
+export interface TenantMembership {
+  tenant_id: number;
+  user_id: number;
+  role: TenantRole;
+}
+
+export interface TenantLoginResponse {
+  user: User;
+  tenant: Tenant & { role: TenantRole };
+  apiKey: string;
+}
+
+export interface TenantUsage {
+  period: string;
+  plan: TenantPlan;
+  documents: { used: number; limit: number; remaining: number };
+  reworks: { used: number; limit: number };
+  credits: { used: number; limit: number; remaining: number };
+}
+
+export interface TenantUsageHistoryItem {
+  period: string;
+  documents_used: number;
+  rework_used: number;
+  credits_used: number;
+}
+
+export interface TenantApiKey {
+  id: number;
+  name: string;
+  key_prefix: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+}
+
+export interface TenantDocument {
+  id: number;
+  title: string;
+  name: string;
+  status: DocStatus;
+  document_type_id: number;
+  document_type_name?: string;
+  country: string | null;
+  region: string | null;
+  language: string;
+  credits_charged: number;
+  conformity_score: number | null;
+  delivered_at: string | null;
+  expires_at: string | null;
+  version: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateTenantDocumentInput {
+  document_type_id: number;
+  title?: string;
+  country?: string;
+  region?: string;
+  language?: string;
+  data: Record<string, unknown>;
+}
+
+export interface TenantFormatVariant {
+  id: number;
+  document_type_id: number;
+  tenant_id: number;
+  country: string | null;
+  region: string | null;
+  institution_kind: InstitutionKind;
+  spec: FormatVariantSpec;
+  verified: boolean;
+  source_url: string | null;
+  notes: string;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateTenantFormatVariantInput {
+  document_type_id: number;
+  country?: string | null;
+  region?: string | null;
+  institution_kind?: InstitutionKind;
+  spec?: FormatVariantSpec;
+  verified?: boolean;
+  source_url?: string | null;
+  notes?: string;
+  is_active?: boolean;
+}
+
+export interface WebhookDelivery {
+  id: number;
+  event: string;
+  attempts: number;
+  last_error: string | null;
+  created_at: string;
+}

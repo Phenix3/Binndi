@@ -42,12 +42,121 @@ npm --prefix frontend run build       # build Vite
 
 Le backend applique `tsc` sur `src/**/*` avec `strict: true` ; le frontend a `noUnusedLocals` et `noUnusedParameters` actifs — tout import ou variable inutilisée casse le typecheck.
 
+### Suites de vérification (scripts verify*.ts)
+
+En plus des 9 suites existantes, l'approche C ajoute 3 scripts de vérification (multi-tenant, auth API, routes B2B) — 42 cas au total :
+
+```bash
+npx tsx scripts/verifyTenant.ts       # 21 — multi-tenant, isolation, quotas
+npx tsx scripts/verifyApiAuth.ts      #  9 — clés API, bcrypt, rotation
+npx tsx scripts/verifyApi.ts          # 12 — cycle complet B2B, isolation, CRUD
+npx tsx scripts/verifyBilling.ts      # 12 — quotas, reset mensuel, usage
+npx tsx scripts/verifyWebhooks.ts     # 10 — webhooks sortants, HMAC, retry
+```
+
 ## Compte administrateur par défaut
 
 Créé automatiquement au premier démarrage (voir `backend/src/data/seed.ts`) :
 
 - **E-mail** : `admin@afrodocs.africa`
 - **Mot de passe** : `Admin@2026!`
+
+## Approche C : multi-tenant & API B2B
+
+Le projet supporte un mode multi-tenant pour les institutions clientes (écoles, agences, ministères).
+
+### Fichiers tenant (`src/tenant/`)
+
+| Fichier | Rôle |
+|---|---|
+| `model.ts` | CRUD tenants, quotas par plan (`trial`/`starter`/`pro`/`enterprise`) |
+| `userModel.ts` | Rattachement user-tenant + rôles (`owner`/`admin`/`member`) |
+| `apiKey.ts` | Génération, hash bcrypt, vérification et rotation des clés API |
+| `tenantContext.ts` | Middleware d'injection du tenant dans la requête |
+
+### Routes API B2B (`src/routes/api/`)
+
+Toutes sous `/api/v1`, authentifiées par clé API (`Authorization: Bearer ak_live_...`) :
+
+| Route | Description |
+|---|---|
+| `GET /api/v1/tenant` | Info du tenant courant |
+| `GET/POST /api/v1/documents` | Liste / création de documents |
+| `GET /api/v1/documents/:id` | Récupération d'un document |
+| `GET /api/v1/documents/:id/export` | Export (markdown, html, txt) |
+| `GET/POST /api/v1/formats` | Liste / création de formats institutionnels |
+| `PUT/DELETE /api/v1/formats/:id` | Mise à jour / suppression |
+| `GET /api/v1/usage` | Quotas du mois en cours |
+| `GET /api/v1/usage/history` | Historique 12 mois |
+| `GET/POST /api/v1/keys` | Liste / création de clés API |
+| `DELETE /api/v1/keys/:id` | Révocation d'une clé |
+| `POST /api/v1/billing/check` | Vérifier quotas avant génération |
+| `GET /api/v1/billing/usage` | Consommation mois en cours |
+| `POST /api/v1/billing/checkout` | Créer session de paiement (Stripe) |
+| `POST /api/v1/billing/webhook/stripe` | Webhook Stripe |
+
+### Services webhooks (`src/services/webhooks.ts`)
+
+| Fonction | Rôle |
+|---|---|
+| `dispatchWebhook(tenantId, event, payload)` | Envoie un webhook avec signature HMAC + retry exponentiel |
+| `signWebhookPayload(secret, payload)` | Calcule la signature HMAC-SHA256 |
+| `getPendingWebhookDeliveries(tenantId)` | Liste les webhooks en attente / échoués |
+| `replayWebhookDelivery(deliveryId, tenantId)` | Rejoue un webhook échoué |
+
+### Routes webhooks (`src/routes/api/webhooks.ts`)
+
+| Route | Description |
+|---|---|
+| `GET /api/v1/webhooks/config` | Config webhook du tenant (URL, secret masqué) |
+| `PUT /api/v1/webhooks/config` | Mettre à jour URL + secret webhook |
+| `POST /api/v1/webhooks/emit` | Émettre un webhook de test |
+| `GET /api/v1/webhooks/deliveries` | Webhooks en attente / échoués |
+| `POST /api/v1/webhooks/replay` | Rejouer un webhook échoué |
+
+### Services facturation (`src/services/billing.ts`)
+
+| Fonction | Rôle |
+|---|---|
+| `getPlan(tenantId)` | Retourne le plan et ses quotas |
+| `consumeDocumentQuota(tenantId)` | Incrémente + vérifie quota documents |
+| `consumeReworkQuota(tenantId)` | Incrémente quota reworks |
+| `consumeCreditsQuota(tenantId, amount)` | Incrémente + vérifie quota crédits |
+| `resetMonthlyUsage()` | Reset mensuel (cron 1er du mois) |
+| `getUsage(tenantId)` | Consommation courante |
+
+### Conventions tenant
+
+- **Isolation** : toutes les requêtes SQL embarquent `WHERE tenant_id = ?` — jamais de données cross-tenant.
+- **Clés API** : préfixe `ak_live_`, hash bcrypt, la clé brute n'est retournée qu'une seule fois.
+- **Quotas** : `usage_counters` par tenant + période (`YYYY-MM`), reset mensuel.
+- **Mode `tenant_mode = off`** (défaut) : les colonnes `tenant_id` existent mais restent NULL — tout le code existant fonctionne inchangé.
+
+### Portail tenant frontend (`frontend/src/pages/tenant/`)
+
+Le portail B2B utilise une authentification par clé API Bearer (séparée de l'auth cookie JWT du consumer/admin).
+
+| Fichier | Rôle |
+|---|---|
+| `lib/apiTenant.ts` | Client API tenant — header `Authorization: Bearer ak_…`, stockage localStorage |
+| `lib/tenantStore.tsx` | Contexte React d'authentification tenant (login, logout, session) |
+| `pages/tenant/TenantLayout.tsx` | Layout avec sidebar navigation |
+| `pages/tenant/TenantLogin.tsx` | Connexion tenant (email + mot de passe + slug) |
+| `pages/tenant/TenantDashboard.tsx` | Vue d'ensemble tenant (quotas, crédits, status) |
+| `pages/tenant/TenantDocuments.tsx` | Liste + création de documents tenant |
+| `pages/tenant/TenantFormats.tsx` | CRUD formats institutionnels tenant |
+| `pages/tenant/TenantApiKeys.tsx` | Gestion des clés API tenant (créer, révoquer, copier) |
+| `pages/tenant/TenantUsage.tsx` | Usage mensuel + historique |
+| `pages/tenant/TenantSettings.tsx` | Config webhooks sortants + infos tenant |
+
+**Routes frontend** : `/tenant/login`, `/tenant` (dashboard), `/tenant/documents`, `/tenant/formats`, `/tenant/api-keys`, `/tenant/usage`, `/tenant/settings`
+
+### Conventions frontend tenant
+
+- **Auth** : clé API stockée en `localStorage` (`afrodocs_tenant_api_key`), envoyée en header `Authorization: Bearer`
+- **Session** : infos tenant + user en `localStorage` (`afrodocs_tenant`, `afrodocs_tenant_user`)
+- **Isolation UI** : le portail tenant est séparé du consumer (pas de Navbar partagée, layout dédié)
+- **Composants UI** : réutilise `Button`, `Field`, `Card`, `Modal`, `Toast` existants
 
 ## Structure du backend (`backend/src/`)
 

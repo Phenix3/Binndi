@@ -169,6 +169,87 @@ router.post('/logout', requireAuth, (req: Request, res: Response) => {
   res.json({ ok: true });
 });
 
+/**
+ * POST /api/auth/tenant-login
+ * Valide email + mot de passe + appartenance au tenant (slug).
+ * Retourne une clé API B2B pour ce tenant (en crée une si nécessaire).
+ * Authentification par Bearer pour les routes /api/v1.
+ */
+router.post('/tenant-login', (req: Request, res: Response) => {
+  const { email, password, tenantSlug } = req.body ?? {};
+  if (typeof email !== 'string' || typeof password !== 'string' || typeof tenantSlug !== 'string') {
+    return res.status(400).json({ error: 'Email, mot de passe et slug du tenant requis' });
+  }
+
+  const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email.toLowerCase()) as
+    | (User & { failed_login_attempts: number; locked_until: string | null })
+    | undefined;
+  if (!user || !bcrypt.compareSync(password, user.password_hash)) {
+    if (user) {
+      const attempts = (user.failed_login_attempts ?? 0) + 1;
+      if (attempts >= MAX_FAILED_ATTEMPTS) {
+        const lockUntil = new Date(Date.now() + LOCKOUT_MINUTES * 60 * 1000).toISOString();
+        db.prepare('UPDATE users SET failed_login_attempts = ?, locked_until = ? WHERE id = ?').run(attempts, lockUntil, user.id);
+      } else {
+        db.prepare('UPDATE users SET failed_login_attempts = ? WHERE id = ?').run(attempts, user.id);
+      }
+    }
+    return res.status(401).json({ error: 'Identifiants incorrects' });
+  }
+  if (user.locked_until && new Date(user.locked_until) > new Date()) {
+    const remaining = Math.ceil((new Date(user.locked_until).getTime() - Date.now()) / 60000);
+    return res.status(423).json({ error: `Compte temporairement verrouillé. Réessayez dans ${remaining} minute${remaining > 1 ? 's' : ''}.` });
+  }
+  if (!user.is_active) return res.status(403).json({ error: 'Compte désactivé. Contactez un administrateur.' });
+
+  // Vérifier l'appartenance au tenant
+  const tenant = db.prepare('SELECT * FROM tenants WHERE slug = ?').get(tenantSlug.toLowerCase()) as { id: number; name: string; slug: string; status: string } | undefined;
+  if (!tenant) return res.status(404).json({ error: 'Tenant introuvable' });
+  if (!isActiveTenant({ ...tenant, status: tenant.status as any })) {
+    return res.status(403).json({ error: 'Tenant suspendu. Contactez un administrateur.' });
+  }
+
+  const membership = db.prepare('SELECT role FROM tenant_users WHERE tenant_id = ? AND user_id = ?').get(tenant.id, user.id) as { role: string } | undefined;
+  if (!membership) {
+    return res.status(403).json({ error: 'Vous n\'êtes pas membre de ce tenant.' });
+  }
+
+  // Réinitialiser le compteur de tentatives
+  db.prepare("UPDATE users SET last_login_at = datetime('now'), failed_login_attempts = 0, locked_until = NULL WHERE id = ?").run(user.id);
+
+  // Créer une clé API utilisable pour ce tenant (rotation : révoque l'ancienne).
+  const existingKeys = db.prepare('SELECT id FROM api_keys WHERE tenant_id = ? AND revoked_at IS NULL').all(tenant.id) as { id: number }[];
+  for (const k of existingKeys) {
+    db.prepare('UPDATE api_keys SET revoked_at = datetime(\'now\') WHERE id = ?').run(k.id);
+  }
+
+  const raw = 'ak_live_' + require('node:crypto').randomBytes(32).toString('hex');
+  const keyHash = bcrypt.hashSync(raw, 10);
+  const keyPrefix = raw.slice(0, 16);
+  db.prepare('INSERT INTO api_keys (tenant_id, name, key_prefix, key_hash) VALUES (?, ?, ?, ?)').run(tenant.id, 'Portail tenant', keyPrefix, keyHash);
+
+  db.prepare("UPDATE users SET last_login_at = datetime('now'), failed_login_attempts = 0, locked_until = NULL WHERE id = ?").run(user.id);
+  return res.json({
+    user: {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      role: user.role,
+      credits: user.credits,
+      is_active: user.is_active,
+      created_at: user.created_at,
+      last_login_at: user.last_login_at ?? null,
+      profile: {},
+    },
+    tenant: { id: tenant.id, name: tenant.name, slug: tenant.slug, role: membership.role },
+    apiKey: raw,
+  });
+});
+
+function isActiveTenant(t: { status: string }): boolean {
+  return t.status === 'trial' || t.status === 'active';
+}
+
 router.get('/config', optionalAuth, (_req: Request, res: Response) => {
   const settings = getSettings();
   return res.json({
