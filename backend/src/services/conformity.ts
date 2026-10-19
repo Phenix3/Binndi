@@ -3,9 +3,9 @@ import { generateText, getProvider, AiError } from './ai.js';
 import { parseSections, sectionLines, BLOCK_KINDS } from './sections.js';
 import { getCountry } from '../data/countries.js';
 import { createChildLogger } from './logger.js';
-import type { DocumentType, FormatVariant, FormatVariantSpec, InstitutionKind, ConformityCheck, ConformityReport, ConformityStatus, ConformitySummary } from '../types.js';
+import type { DocumentType, FormatVariant, FormatVariantSpec, InstitutionKind, ConformityCheck, ConformityReport, ConformityStatus, ConformitySummary, Provider } from '../types.js';
 import { docFormatVariants, agents, documents } from '../schema.js';
-import { eq } from 'drizzle-orm';
+import { eq, desc, and } from 'drizzle-orm';
 
 const log = createChildLogger('conformity');
 
@@ -62,12 +62,12 @@ export interface FormatVariantRow {
   region: string | null;
   institution_kind: string;
   spec: string;
-  verified: number;
+  verified: boolean;
   source_url: string | null;
   notes: string;
-  is_active: number;
-  created_at: string;
-  updated_at: string;
+  is_active: boolean;
+  created_at: Date;
+  updated_at: Date;
 }
 
 export function parseVariantRow(row: FormatVariantRow): FormatVariant {
@@ -88,8 +88,8 @@ export function parseVariantRow(row: FormatVariantRow): FormatVariant {
     source_url: row.source_url,
     notes: row.notes,
     is_active: Boolean(row.is_active),
-    created_at: row.created_at,
-    updated_at: row.updated_at,
+    created_at: String(row.created_at),
+    updated_at: String(row.updated_at),
   };
 }
 
@@ -117,7 +117,7 @@ export async function resolveFormatVariant(
   region: string | null,
   institutionKind: InstitutionKind = 'generic'
 ): Promise<FormatVariant | null> {
-  const rows = await db.select().from(docFormatVariants).where(eq(docFormatVariants.document_type_id, docTypeId)).where(eq(docFormatVariants.is_active, true)).orderBy(docFormatVariants.id.desc());
+  const rows = await db.select().from(docFormatVariants).where(and(eq(docFormatVariants.document_type_id, docTypeId), eq(docFormatVariants.is_active, true))).orderBy(desc(docFormatVariants.id));
   let best: FormatVariant | null = null;
   let bestPriority = -1;
   for (const row of rows) {

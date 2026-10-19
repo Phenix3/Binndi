@@ -16,8 +16,8 @@ import { listPaymentOrders, getPaymentStats, getKpaySettings, expirePendingPayme
 import { encrypt, decrypt } from '../services/crypto.js';
 import { logAudit, extractIp } from '../services/audit.js';
 import type { FieldConfig, Agent, Currency, InstitutionKind } from '../types.js';
-import { documentTypes, agents, providers, creditPackages, currencies, docFormatVariants, reworkRefusals, users, notifications, deliveries } from '../schema.js';
-import { eq, and, sql, desc, or } from 'drizzle-orm';
+import { documentTypes, agents, providers, creditPackages, currencies, docFormatVariants, reworkRefusals, users, notifications, deliveries, documents, transactions, paymentOrders } from '../schema.js';
+import { eq, and, sql, desc, or, isNotNull, gte, isNull, type SQL } from 'drizzle-orm';
 
 const router = Router();
 router.use(requireAuth, requireAdmin);
@@ -111,9 +111,9 @@ router.post('/document-types', async (req: Request, res: Response) => {
     writer_agent_id: d.writer_agent_id ?? null,
     reviewer_agent_id: d.reviewer_agent_id ?? null,
     localizer_agent_id: d.localizer_agent_id ?? null,
-    is_active: d.is_active ? 1 : 0,
-  });
-  const row = await db.select().from(documentTypes).where(eq(documentTypes.id, Number(insertResult.insertId))).limit(1);
+    is_active: d.is_active,
+  }).returning({ id: documentTypes.id });
+  const row = await db.select().from(documentTypes).where(eq(documentTypes.id, insertResult[0].id)).limit(1);
   res.status(201).json({ document_type: parseDocType(row[0]) });
 });
 
@@ -147,7 +147,7 @@ router.patch('/document-types/:id', async (req: Request, res: Response) => {
     writer_agent_id: d.writer_agent_id ?? current.writer_agent_id,
     reviewer_agent_id: d.reviewer_agent_id ?? current.reviewer_agent_id,
     localizer_agent_id: d.localizer_agent_id ?? current.localizer_agent_id,
-    is_active: d.is_active ?? (current.is_active === 1 || current.is_active === true),
+    is_active: d.is_active ?? current.is_active,
   };
   await db.update(documentTypes).set({
     name: merged.name,
@@ -167,7 +167,7 @@ router.patch('/document-types/:id', async (req: Request, res: Response) => {
     writer_agent_id: merged.writer_agent_id ?? null,
     reviewer_agent_id: merged.reviewer_agent_id ?? null,
     localizer_agent_id: merged.localizer_agent_id ?? null,
-    is_active: merged.is_active ? 1 : 0,
+    is_active: merged.is_active,
   }).where(eq(documentTypes.id, id));
   const row = await db.select().from(documentTypes).where(eq(documentTypes.id, id)).limit(1);
   res.json({ document_type: parseDocType(row[0]) });
@@ -224,9 +224,9 @@ router.post('/agents', async (req: Request, res: Response) => {
     model: a.model ?? null,
     temperature: a.temperature,
     max_tokens: a.max_tokens,
-    is_active: a.is_active ? 1 : 0,
-  });
-  const row = await db.select().from(agents).where(eq(agents.id, Number(insertResult.insertId))).limit(1);
+    is_active: a.is_active,
+  }).returning({ id: agents.id });
+  const row = await db.select().from(agents).where(eq(agents.id, insertResult[0].id)).limit(1);
   res.status(201).json({ agent: row[0] });
 });
 
@@ -247,7 +247,7 @@ router.patch('/agents/:id', async (req: Request, res: Response) => {
     model: a.model ?? current[0].model,
     temperature: a.temperature ?? current[0].temperature,
     max_tokens: a.max_tokens ?? current[0].max_tokens,
-    is_active: a.is_active !== undefined ? (a.is_active ? 1 : 0) : current[0].is_active,
+    is_active: a.is_active !== undefined ? (a.is_active) : current[0].is_active,
   }).where(eq(agents.id, id));
   const row = await db.select().from(agents).where(eq(agents.id, id)).limit(1);
   res.json({ agent: row[0] });
@@ -278,7 +278,7 @@ router.get('/providers', async (_req: Request, res: Response) => {
   const providersList = rows.map((r) => ({
     id: r.id, name: r.name, type: r.type, base_url: r.base_url,
     default_model: r.default_model, is_active: r.is_active, created_at: r.created_at,
-    has_key: r.api_key !== '' && r.api_key !== null ? 1 : 0,
+    has_key: r.api_key !== '' && r.api_key !== null,
   }));
   res.json({ providers, model_suggestions: { openai: listAvailableModels('openai'), anthropic: listAvailableModels('anthropic') } });
 });
@@ -293,9 +293,9 @@ router.post('/providers', async (req: Request, res: Response) => {
     base_url: p.base_url ?? null,
     api_key: encrypt(p.api_key),
     default_model: p.default_model,
-    is_active: p.is_active ? 1 : 0,
-  });
-  const row = await db.select({ id: providers.id, name: providers.name, type: providers.type, base_url: providers.base_url, default_model: providers.default_model, is_active: providers.is_active, created_at: providers.created_at }).from(providers).where(eq(providers.id, Number(insertResult.insertId))).limit(1);
+    is_active: p.is_active,
+  }).returning({ id: providers.id });
+  const row = await db.select({ id: providers.id, name: providers.name, type: providers.type, base_url: providers.base_url, default_model: providers.default_model, is_active: providers.is_active, created_at: providers.created_at }).from(providers).where(eq(providers.id, insertResult[0].id)).limit(1);
   res.status(201).json({ provider: row[0] });
 });
 
@@ -314,7 +314,7 @@ router.patch('/providers/:id', async (req: Request, res: Response) => {
     base_url: p.base_url !== undefined ? p.base_url : current[0].base_url,
     api_key: apiKey,
     default_model: p.default_model ?? current[0].default_model,
-    is_active: p.is_active !== undefined ? (p.is_active ? 1 : 0) : current[0].is_active,
+    is_active: p.is_active !== undefined ? (p.is_active) : current[0].is_active,
   }).where(eq(providers.id, id));
   const row = await db.select({ id: providers.id, name: providers.name, type: providers.type, base_url: providers.base_url, default_model: providers.default_model, is_active: providers.is_active, created_at: providers.created_at }).from(providers).where(eq(providers.id, id)).limit(1);
   res.json({ provider: row[0] });
@@ -345,9 +345,9 @@ router.post('/packages', async (req: Request, res: Response) => {
     credits: p.credits,
     price: p.price,
     badge: p.badge ?? null,
-    is_active: p.is_active ? 1 : 0,
-  });
-  const row = await db.select().from(creditPackages).where(eq(creditPackages.id, Number(insertResult.insertId))).limit(1);
+    is_active: p.is_active,
+  }).returning({ id: creditPackages.id });
+  const row = await db.select().from(creditPackages).where(eq(creditPackages.id, insertResult[0].id)).limit(1);
   res.status(201).json({ package: row[0] });
 });
 
@@ -364,7 +364,7 @@ router.patch('/packages/:id', async (req: Request, res: Response) => {
     credits: p.credits ?? current[0].credits,
     price: p.price ?? current[0].price,
     badge: p.badge !== undefined ? p.badge : current[0].badge,
-    is_active: p.is_active !== undefined ? (p.is_active ? 1 : 0) : current[0].is_active,
+    is_active: p.is_active !== undefined ? (p.is_active) : current[0].is_active,
   }).where(eq(creditPackages.id, id));
   const row = await db.select().from(creditPackages).where(eq(creditPackages.id, id)).limit(1);
   res.json({ package: row[0] });
@@ -396,7 +396,7 @@ router.post('/currencies', async (req: Request, res: Response) => {
     symbol: c.symbol,
     position: c.position,
     decimal_digits: c.decimal_digits,
-    is_active: c.is_active ? 1 : 0,
+    is_active: c.is_active,
   });
   const row = await db.select().from(currencies).where(eq(currencies.code, c.code)).limit(1);
   res.status(201).json({ currency: { ...row[0], is_active: Boolean(row[0].is_active) } });
@@ -414,7 +414,7 @@ router.patch('/currencies/:code', async (req: Request, res: Response) => {
     symbol: c.symbol ?? current[0].symbol,
     position: c.position ?? current[0].position,
     decimal_digits: c.decimal_digits ?? current[0].decimal_digits,
-    is_active: c.is_active !== undefined ? (c.is_active ? 1 : 0) : current[0].is_active,
+    is_active: c.is_active !== undefined ? (c.is_active) : current[0].is_active,
   }).where(eq(currencies.code, code));
   const row = await db.select().from(currencies).where(eq(currencies.code, code)).limit(1);
   res.json({ currency: { ...row[0], is_active: Boolean(row[0].is_active) } });
@@ -547,10 +547,10 @@ router.get('/format-variants', async (req: Request, res: Response) => {
   const docTypeId = req.query.document_type_id ? Number(req.query.document_type_id) : null;
   const country = req.query.country ? String(req.query.country) : null;
   const verified = req.query.verified !== undefined ? (String(req.query.verified) === '1') : null;
-  const conditions: unknown[] = [];
+  const conditions: SQL<unknown>[] = [];
   if (docTypeId) conditions.push(eq(docFormatVariants.document_type_id, docTypeId));
-  if (country) conditions.push(or(eq(docFormatVariants.country, country), eq(docFormatVariants.country, null)));
-  if (verified !== null) conditions.push(eq(docFormatVariants.verified, verified ? 1 : 0));
+  if (country) conditions.push(or(eq(docFormatVariants.country, country), isNull(docFormatVariants.country)) as SQL<unknown>);
+  if (verified !== null) conditions.push(eq(docFormatVariants.verified, verified));
   const rows = await db.select({
     id: docFormatVariants.id,
     document_type_id: docFormatVariants.document_type_id,
@@ -565,7 +565,7 @@ router.get('/format-variants', async (req: Request, res: Response) => {
     created_at: docFormatVariants.created_at,
     updated_at: docFormatVariants.updated_at,
     type_name: documentTypes.name,
-  }).from(docFormatVariants).leftJoin(documentTypes, eq(documentTypes.id, docFormatVariants.document_type_id)).where(conditions.length > 0 ? and(...conditions) : undefined).orderBy(desc(docFormatVariants.id));
+  }).from(docFormatVariants).leftJoin(documentTypes, eq(documentTypes.id, docFormatVariants.document_type_id)).where(conditions.length > 0 ? and(...conditions) : sql`true`).orderBy(desc(docFormatVariants.id));
   res.json({ format_variants: rows.map(parseFormatVariantRow) });
 });
 
@@ -581,12 +581,12 @@ router.post('/format-variants', async (req: Request, res: Response) => {
     region: v.region ?? null,
     institution_kind: v.institution_kind,
     spec: JSON.stringify(normalizeFormatVariant(v.spec)),
-    verified: v.verified ? 1 : 0,
+    verified: v.verified,
     source_url: v.source_url ?? null,
     notes: v.notes,
-    is_active: v.is_active ? 1 : 0,
-  });
-  const row = await db.select().from(docFormatVariants).where(eq(docFormatVariants.id, Number(insertResult.insertId))).limit(1);
+    is_active: v.is_active,
+  }).returning({ id: docFormatVariants.id });
+  const row = await db.select().from(docFormatVariants).where(eq(docFormatVariants.id, insertResult[0].id)).limit(1);
   res.status(201).json({ format_variant: parseFormatVariantRow(row[0]) });
 });
 
@@ -608,10 +608,10 @@ router.patch('/format-variants/:id', async (req: Request, res: Response) => {
     region: v.region !== undefined ? v.region : current[0].region,
     institution_kind: v.institution_kind ?? current[0].institution_kind,
     spec: rawSpec,
-    verified: v.verified !== undefined ? (v.verified ? 1 : 0) : current[0].verified,
+    verified: v.verified !== undefined ? (v.verified) : current[0].verified,
     source_url: v.source_url !== undefined ? v.source_url : current[0].source_url,
     notes: v.notes ?? current[0].notes,
-    is_active: v.is_active !== undefined ? (v.is_active ? 1 : 0) : current[0].is_active,
+    is_active: v.is_active !== undefined ? (v.is_active) : current[0].is_active,
     updated_at: new Date(),
   }).where(eq(docFormatVariants.id, id));
   const row = await db.select().from(docFormatVariants).where(eq(docFormatVariants.id, id)).limit(1);
@@ -765,19 +765,23 @@ router.get('/overview', async (_req: Request, res: Response) => {
   const accAnswered = Number(acc[0]?.answered ?? 0);
   const accAccepted = Number(acc[0]?.accepted ?? 0);
   // Paiements K-PAY : stats des 30 derniers jours.
-  const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+  const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
   const paymentStats30d = await db.select({
     total: sql<number>`COUNT(*)`.mapWith(Number),
     successful: sql<number>`SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END)`.mapWith(Number),
     pending: sql<number>`SUM(CASE WHEN status IN ('pending', 'processing') THEN 1 ELSE 0 END)`.mapWith(Number),
     collected: sql<number>`SUM(CASE WHEN status = 'succeeded' THEN amount ELSE 0 END)`.mapWith(Number),
   }).from(paymentOrders).where(gte(paymentOrders.created_at, thirtyDaysAgo));
+  const pTotal = paymentStats30d[0].total;
+  const pSuccessful = paymentStats30d[0].successful;
+  const pPending = paymentStats30d[0].pending;
+  const pCollected = paymentStats30d[0].collected;
   const payments = {
-    totalOrders: paymentStats30d[0]?.total ?? 0,
-    successfulOrders: paymentStats30d[0]?.successful ?? 0,
-    pendingOrders: paymentStats30d[0]?.pending ?? 0,
-    collected: paymentStats30d[0]?.collected || 0,
-    successRate: paymentStats30d[0]?.total ?? 0 > 0 ? Math.round((paymentStats30d[0]?.successful ?? 0 / paymentStats30d[0]?.total ?? 1) * 100) : 0,
+    totalOrders: pTotal,
+    successfulOrders: pSuccessful,
+    pendingOrders: pPending,
+    collected: pCollected,
+    successRate: pTotal > 0 ? Math.round((pSuccessful / pTotal) * 100) : 0,
   };
   res.json({
     stats: { users: usersCount[0]?.count ?? 0, docs: docsCount[0]?.count ?? 0, generated: generatedCount[0]?.count ?? 0, creditsTotal: creditsTotal[0]?.sum ?? 0, creditsSpent: creditsSpent[0]?.sum ?? 0, purchases: purchases[0]?.sum ?? 0, docTypes: docTypesCount[0]?.count ?? 0, providers: providersCount[0]?.count ?? 0 },
@@ -785,9 +789,9 @@ router.get('/overview', async (_req: Request, res: Response) => {
     recent_transactions: recentTx,
     format_coverage: { variants: variantsActive[0]?.count ?? 0, countries_covered: coveredCountries.length },
     conformity_pass_rate: {
-      scored: passRate[0]?.scored ?? 0,
-      passed: Number(passRate[0]?.passed ?? 0),
-      rate: passRate[0]?.scored ?? 0 > 0 ? Math.round((Number(passRate[0]?.passed ?? 0) / passRate[0]?.scored ?? 1) * 100) : 0,
+      scored: passRate[0].scored,
+      passed: Number(passRate[0].passed),
+      rate: passRate[0].scored > 0 ? Math.round((Number(passRate[0].passed) / passRate[0].scored) * 100) : 0,
     },
     acceptance: {
       answered: accAnswered,

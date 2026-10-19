@@ -22,7 +22,7 @@ import { sendMail, buildAdminGraceExpiryMail } from './mailer.js';
 import { graceExpiresAt } from './sanctions.js';
 import { createChildLogger } from './logger.js';
 import { users, notifications } from '../schema.js';
-import { eq, and, isNotNull, desc } from 'drizzle-orm';
+import { eq, and, isNotNull, desc, sql, not, isNull } from 'drizzle-orm';
 
 const log = createChildLogger('notifications');
 
@@ -94,11 +94,11 @@ export async function notifyAdmins(opts: {
 /** Liste les notifications d'un destinataire, de la plus récente à la plus ancienne. */
 export async function listNotifications(userId: number, limit = 50): Promise<NotificationRow[]> {
   const rows = await db.select().from(notifications).where(eq(notifications.user_id, userId)).orderBy(desc(notifications.id)).limit(limit);
-  return rows.map((r) => ({ ...r, data: typeof r.data === 'string' ? JSON.parse(r.data) : r.data }));
+  return rows as unknown as NotificationRow[];
 }
 
 export async function unreadNotificationsCount(userId: number): Promise<number> {
-  const row = await db.select({ count: db.$count() }).from(notifications).where(and(eq(notifications.user_id, userId), isNotNull(notifications.read_at).not())).limit(1);
+  const row = await db.select({ count: sql<number>`COUNT(*)` }).from(notifications).where(and(eq(notifications.user_id, userId), isNull(notifications.read_at))).limit(1);
   return Number(row[0]?.count ?? 0);
 }
 
@@ -107,13 +107,13 @@ export async function unreadNotificationsCount(userId: number): Promise<number> 
  * n'appartient pas au destinataire, ou est déjà lue.
  */
 export async function markNotificationRead(id: number, userId: number): Promise<boolean> {
-  const result = await db.update(notifications).set({ read_at: new Date() }).where(and(eq(notifications.id, id), eq(notifications.user_id, userId), isNotNull(notifications.read_at).not()));
+  const result = await db.update(notifications).set({ read_at: new Date() }).where(and(eq(notifications.id, id), eq(notifications.user_id, userId), isNull(notifications.read_at)));
   return (result.rowCount ?? 0) > 0;
 }
 
 /** Marque toutes les notifications d'un destinataire comme lues. */
 export async function markAllNotificationsRead(userId: number): Promise<number> {
-  const result = await db.update(notifications).set({ read_at: new Date() }).where(and(eq(notifications.user_id, userId), isNotNull(notifications.read_at).not()));
+  const result = await db.update(notifications).set({ read_at: new Date() }).where(and(eq(notifications.user_id, userId), isNull(notifications.read_at)));
   return result.rowCount ?? 0;
 }
 
@@ -131,7 +131,7 @@ export async function sweepGraceExpirations(): Promise<number> {
   const alertDays = Math.max(0, Number(await getSetting('rework_refusal_grace_alert_days') ?? 2));
   if (graceDays <= 0 || alertDays <= 0) return 0;
 
-  const rows = await db.select({ id: users.id, name: users.name, email: users.email, rework_warned_at: users.rework_warned_at }).from(users).where(and(eq(users.role, 'admin').not(), eq(users.is_active, true), isNotNull(users.rework_warned_at)));
+  const rows = await db.select({ id: users.id, name: users.name, email: users.email, rework_warned_at: users.rework_warned_at }).from(users).where(and(not(eq(users.role, 'admin')), eq(users.is_active, true), isNotNull(users.rework_warned_at)));
 
   const siteName = await getSetting('site_name') ?? 'AfroDocs';
   const now = Date.now();

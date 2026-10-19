@@ -1,7 +1,7 @@
 import { db } from '../db.js';
 import type { Document, DocumentVersion, DocumentVersionSource } from '../types.js';
 import { documents, documentVersions } from '../schema.js';
-import { eq, and, gte, lte, desc } from 'drizzle-orm';
+import { eq, and, gte, lte, desc, or, isNotNull } from 'drizzle-orm';
 
 export type DocumentStatus = Document['status'];
 
@@ -43,7 +43,7 @@ function toIso(d: Date): string {
 
 async function loadDocRow(docId: number): Promise<Document | undefined> {
   const row = await db.select().from(documents).where(eq(documents.id, docId)).limit(1);
-  return row[0] as Document | undefined;
+  return row[0] as unknown as Document | undefined;
 }
 
 /** Délivre un document généré : statut delivered, dates de délivrance et d'expiration. */
@@ -55,7 +55,7 @@ export async function deliverDocument(docId: number, validityDays?: number | nul
   const days = validityDays && validityDays > 0 ? validityDays : DEFAULT_VALIDITY_DAYS;
   const expires = new Date(now.getTime() + days * 24 * 60 * 60 * 1000);
   await db.update(documents)
-    .set({ status: 'delivered', delivered_at: toIso(now), expires_at: toIso(expires), updated_at: toIso(now) })
+    .set({ status: 'delivered', delivered_at: now, expires_at: expires, updated_at: now })
     .where(eq(documents.id, docId));
   const updated = await loadDocRow(docId);
   if (!updated) throw new Error('Document introuvable après délivrance');
@@ -68,7 +68,7 @@ export async function archiveDocument(docId: number): Promise<Document> {
   if (!doc) throw new Error('Document introuvable');
   assertTransition(doc.status, 'archived');
   await db.update(documents)
-    .set({ status: 'archived', archived_at: toIso(new Date()), updated_at: toIso(new Date()) })
+    .set({ status: 'archived', archived_at: new Date(), updated_at: new Date() })
     .where(eq(documents.id, docId));
   const updated = await loadDocRow(docId);
   if (!updated) throw new Error('Document introuvable après archivage');
@@ -98,14 +98,14 @@ export async function recordVersion(
     format_variant_id: formatVariantId,
     source,
   });
-  await db.update(documents).set({ version: next, updated_at: toIso(new Date()) }).where(eq(documents.id, docId));
+  await db.update(documents).set({ version: next, updated_at: new Date() }).where(eq(documents.id, docId));
   return { version: next };
 }
 
 /** Historique des versions d'un document, de la plus récente à la plus ancienne. */
 export async function listVersions(docId: number): Promise<DocumentVersion[]> {
   const rows = await db.select().from(documentVersions).where(eq(documentVersions.document_id, docId)).orderBy(desc(documentVersions.version));
-  return rows as DocumentVersion[];
+  return rows as unknown as DocumentVersion[];
 }
 
 /** Restaure le contenu d'une version antérieure : nouvelle version 'restore' avec le contenu restauré. */
@@ -117,7 +117,7 @@ export async function restoreVersion(docId: number, version: number): Promise<Do
   if (doc.status === 'archived') throw new Error('Un document archivé ne peut pas être restauré');
   // La version restaurée redevient le contenu courant ; la conformité suit le contenu restauré.
   await db.update(documents)
-    .set({ content: target[0].content, conformity_score: target[0].conformity_score, format_variant_id: target[0].format_variant_id, updated_at: toIso(new Date()) })
+    .set({ content: target[0].content, conformity_score: target[0].conformity_score, format_variant_id: target[0].format_variant_id, updated_at: new Date() })
     .where(eq(documents.id, docId));
   await recordVersion(docId, 'restore', target[0].content, target[0].conformity_score, target[0].format_variant_id);
   const updated = await loadDocRow(docId);
@@ -137,12 +137,12 @@ export async function expiringDocuments(withinDays: number): Promise<Document[]>
   const threshold = new Date(Date.now() + withinDays * 24 * 60 * 60 * 1000).toISOString();
   const rows = await db.select().from(documents)
     .where(and(
-      eq(documents.status, 'delivered').or(eq(documents.status, 'renewed')),
-      gte(documents.expires_at, null),
-      lte(documents.expires_at, threshold)
+      or(eq(documents.status, 'delivered'), eq(documents.status, 'renewed')),
+      isNotNull(documents.expires_at),
+      lte(documents.expires_at, new Date(threshold))
     ))
     .orderBy(documents.expires_at);
-  return rows as Document[];
+  return rows as unknown as Document[];
 }
 
 /** Documents actifs déjà expirés. */

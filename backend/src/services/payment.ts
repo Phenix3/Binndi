@@ -3,7 +3,7 @@ import { db } from '../db.js';
 import { getSetting } from './settings.js';
 import { createChildLogger } from './logger.js';
 import { paymentOrders, users, creditPackages, transactions } from '../schema.js';
-import { eq, and, gte, lte, desc, sql } from 'drizzle-orm';
+import { eq, and, or, gte, lte, desc, sql, type SQL } from 'drizzle-orm';
 
 const log = createChildLogger('payment');
 
@@ -303,9 +303,9 @@ export async function initiatePayment(
     customer_name: req.customerName || null,
     status: 'pending',
     metadata: JSON.stringify({ refId, provider, pmethod }),
-  });
+  }).returning({ id: paymentOrders.id });
 
-  const orderId = Number(insertResult.insertId || 0);
+  const orderId = insertResult[0].id;
 
   try {
     // Call K-PAY API
@@ -397,7 +397,7 @@ export async function handleKpayWebhook(
     return { handled: false, orderId: o.id };
   }
 
-  const now = new Date().toISOString();
+  const now = new Date();
 
   if (statusid === '01') {
     // Payment successful - credit the user in a transaction
@@ -412,7 +412,7 @@ export async function handleKpayWebhook(
 
       if (pkg[0]) {
         // Credit the user
-        await tx.update(users).set({ credits: users.credits + pkg[0].credits }).where(eq(users.id, o.user_id));
+        await tx.update(users).set({ credits: sql`${users.credits} + ${pkg[0].credits}` }).where(eq(users.id, o.user_id));
 
         // Record transaction
         await tx.insert(transactions).values({
@@ -432,7 +432,7 @@ export async function handleKpayWebhook(
     const newStatus = statusid === '03' ? 'pending' : 'failed';
 
     await db.update(paymentOrders)
-      .set({ status: newStatus, kpay_tid: tid, webhook_received_at: now, webhook_payload: payload, metadata: sql`json_set(metadata, '$.statusdesc', ${statusdesc}, '$.momtransactionid', ${momtransactionid || null})`, updated_at: now })
+      .set({ status: newStatus, kpay_tid: tid, webhook_received_at: new Date(), webhook_payload: payload, metadata: sql`json_set(metadata, '$.statusdesc', ${statusdesc}, '$.momtransactionid', ${momtransactionid ?? null})`, updated_at: new Date() })
       .where(eq(paymentOrders.id, o.id));
 
     log.info({ orderId: o.id, status: newStatus, statusdesc }, 'Webhook : statut mis à jour.');
@@ -451,10 +451,10 @@ export async function getPaymentStatus(orderId: number, userId: number): Promise
   return {
     orderId: order[0].id,
     status: order[0].status as PaymentStatus['status'],
-    kpayRefId: order[0].kpay_payment_id,
+    kpayRefId: order[0].kpay_payment_id ?? '',
     amount: order[0].amount,
     currency: order[0].currency,
-    paidAt: order[0].paid_at || undefined,
+    paidAt: order[0].paid_at ? String(order[0].paid_at) : undefined,
   };
 }
 
@@ -470,12 +470,12 @@ export async function checkKpayStatus(refId: string): Promise<KpayStatusResponse
  * Expire pending payments older than PAYMENT_EXPIRY_MINUTES
  */
 export async function expirePendingPayments(): Promise<number> {
-  const cutoff = new Date(Date.now() - PAYMENT_EXPIRY_MINUTES * 60 * 1000).toISOString();
+  const cutoff = new Date(Date.now() - PAYMENT_EXPIRY_MINUTES * 60 * 1000);
 
   const result = await db.update(paymentOrders)
     .set({ status: 'cancelled', updated_at: new Date() })
     .where(and(
-      eq(paymentOrders.status, 'pending').or(eq(paymentOrders.status, 'processing')),
+      or(eq(paymentOrders.status, 'pending'), eq(paymentOrders.status, 'processing')),
       lte(paymentOrders.created_at, cutoff)
     ));
 
@@ -516,7 +516,7 @@ export async function listPaymentOrders(filters: {
   limit?: number;
   offset?: number;
 }): Promise<{ orders: unknown[]; total: number }> {
-  const conditions: unknown[] = [];
+  const conditions: SQL<unknown>[] = [];
 
   if (filters.status) {
     conditions.push(eq(paymentOrders.status, filters.status));
@@ -527,14 +527,14 @@ export async function listPaymentOrders(filters: {
   }
 
   if (filters.from) {
-    conditions.push(gte(paymentOrders.created_at, filters.from));
+    conditions.push(gte(paymentOrders.created_at, new Date(filters.from)));
   }
 
   if (filters.to) {
-    conditions.push(lte(paymentOrders.created_at, filters.to));
+    conditions.push(lte(paymentOrders.created_at, new Date(filters.to)));
   }
 
-  const totalRow = await db.select({ total: sql<number>`COUNT(*)`.mapWith(Number) }).from(paymentOrders).where(conditions.length > 0 ? and(...conditions) : undefined);
+  const totalRow = await db.select({ total: sql<number>`COUNT(*)`.mapWith(Number) }).from(paymentOrders).where(conditions.length > 0 ? and(...conditions) : sql`true`);
 
   const limit = filters.limit || 50;
   const offset = filters.offset || 0;
@@ -565,7 +565,7 @@ export async function listPaymentOrders(filters: {
     .from(paymentOrders)
     .leftJoin(users, eq(users.id, paymentOrders.user_id))
     .leftJoin(creditPackages, eq(creditPackages.id, paymentOrders.package_id))
-    .where(conditions.length > 0 ? and(...conditions) : undefined)
+    .where(conditions.length > 0 ? and(...conditions) : sql`true`)
     .orderBy(desc(paymentOrders.id))
     .limit(limit)
     .offset(offset);

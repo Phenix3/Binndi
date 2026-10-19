@@ -13,7 +13,7 @@ import {
 
 export async function seed(): Promise<void> {
   // Admin par défaut
-  const adminCount = await db.select({ count: sql`count()` }).from(users);
+  const adminCount = await db.select({ count: sql`count(*)` }).from(users);
   if (Number(adminCount[0]?.count) === 0) {
     const hash = bcrypt.hashSync(config.defaultAdminPassword, 10);
     await db.insert(users).values({
@@ -37,7 +37,7 @@ export async function seed(): Promise<void> {
   }
 
   // Providers par défaut
-  const providerCount = await db.select({ count: sql`count()` }).from(providers);
+  const providerCount = await db.select({ count: sql`count(*)` }).from(providers);
   if (Number(providerCount[0]?.count) === 0) {
     await db.insert(providers).values([
       {
@@ -63,7 +63,7 @@ export async function seed(): Promise<void> {
   await seedDocumentTypes();
 
   // Credit packages par défaut
-  const pkgCount = await db.select({ count: sql`count()` }).from(creditPackages);
+  const pkgCount = await db.select({ count: sql`count(*)` }).from(creditPackages);
   if (Number(pkgCount[0]?.count) === 0) {
     await db.insert(creditPackages).values([
       {
@@ -100,7 +100,7 @@ export async function seed(): Promise<void> {
   }
 
   // Settings par défaut
-  const settingsCount = await db.select({ count: sql`count()` }).from(settings);
+  const settingsCount = await db.select({ count: sql`count(*)` }).from(settings);
   if (Number(settingsCount[0]?.count) === 0) {
     await db.insert(settings).values([
       { key: 'site_name', value: 'AfroDocs' },
@@ -126,7 +126,7 @@ export async function seed(): Promise<void> {
   }
 
   // Currencies par défaut
-  const currencyCount = await db.select({ count: sql`count()` }).from(currencies);
+  const currencyCount = await db.select({ count: sql`count(*)` }).from(currencies);
   if (Number(currencyCount[0]?.count) === 0) {
     for (const c of CURRENCIES) {
       await db.insert(currencies).values({
@@ -150,7 +150,7 @@ export async function seed(): Promise<void> {
   }
 
   // Activer tous les document types
-  const dtCount = await db.select({ count: sql`count()` }).from(documentTypes);
+  const dtCount = await db.select({ count: sql`count(*)` }).from(documentTypes);
   if (Number(dtCount[0]?.count) > 0) {
     await db.update(documentTypes).set({ is_active: true });
   }

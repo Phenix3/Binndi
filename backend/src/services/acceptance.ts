@@ -6,7 +6,7 @@ import { getSetting } from './settings.js';
 import { buildAcceptanceReminderMail, sendMail } from './mailer.js';
 import { createChildLogger } from './logger.js';
 import { documents, deliveries, users, documentTypes, docFormatVariants } from '../schema.js';
-import { eq, and, desc, gte, lte, isNotNull, isNull, sql } from 'drizzle-orm';
+import { eq, and, or, desc, gte, lte, isNotNull, isNull, sql } from 'drizzle-orm';
 
 const log = createChildLogger('acceptance');
 
@@ -106,9 +106,9 @@ export async function recordFeedback(docId: number, userId: number, input: Deliv
   const details = input.details ? input.details.trim().slice(0, 500) || null : null;
   const reason = input.accepted ? null : (input.rejection_reason ?? null);
   await db.update(deliveries)
-    .set({ accepted: input.accepted ? 1 : 0, rejection_reason: reason, details, feedback_at: new Date() })
+    .set({ accepted: input.accepted, rejection_reason: reason, details, feedback_at: new Date() })
     .where(eq(deliveries.id, delivery.id));
-  return await latestDelivery(docId)!;
+  return (await latestDelivery(docId)) as Delivery;
 }
 
 export class FeedbackError extends Error {
@@ -197,12 +197,12 @@ export async function acceptanceStats(): Promise<AcceptanceStats> {
     const label =
       r.vid === 0
         ? 'Sans variant'
-        : (() => {
+        : await (async () => {
             const row = await db.select({ country: docFormatVariants.country, institution_kind: docFormatVariants.institution_kind }).from(docFormatVariants).where(eq(docFormatVariants.id, r.vid)).limit(1);
             if (!row[0]) return `Variant #${r.vid}`;
             const country = row[0].country ? getCountry(row[0].country)?.name ?? row[0].country : 'Tous pays';
             return `${country} · ${row[0].institution_kind}`;
-          })();
+          })()
     return toGroup({ key: String(r.vid), label, total: r.total, answered: r.answered, accepted: r.accepted });
   }));
 
@@ -211,7 +211,7 @@ export async function acceptanceStats(): Promise<AcceptanceStats> {
     count: sql<number>`COUNT(*)`.mapWith(Number),
   })
     .from(deliveries)
-    .where(and(eq(deliveries.accepted, 0), isNotNull(deliveries.rejection_reason)))
+    .where(and(eq(deliveries.accepted, false), isNotNull(deliveries.rejection_reason)))
     .groupBy(deliveries.rejection_reason)
     .orderBy(desc(sql<number>`COUNT(*)`));
 
@@ -225,7 +225,7 @@ export async function acceptanceStats(): Promise<AcceptanceStats> {
     acceptance_rate: answered > 0 ? Math.round((accepted / answered) * 100) : 0,
     by_type: byType,
     by_country: byCountry,
-    by_variant,
+    by_variant: byVariant,
     rejection_reasons: reasons,
   };
 }
@@ -254,10 +254,10 @@ export interface ReminderMail {
  * (`reminded_at IS NULL`), document en période de validité (`delivered`/`renewed`, non
  * archivé), et remise plus ancienne que `days` jours. RÈGLES de code verrouillées.
  */
-export function pendingAcceptanceReminders(days: number): PendingReminder[] {
+export async function pendingAcceptanceReminders(days: number): Promise<PendingReminder[]> {
   if (days <= 0) return [];
   const threshold = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
-  return db
+  return await db
     .select({
       delivery_id: deliveries.id,
       document_id: documents.id,
@@ -275,10 +275,10 @@ export function pendingAcceptanceReminders(days: number): PendingReminder[] {
       isNull(deliveries.accepted),
       isNull(deliveries.feedback_at),
       isNull(deliveries.reminded_at),
-      eq(documents.status, 'delivered').or(eq(documents.status, 'renewed')),
-      lte(documents.created_at, threshold)
+      or(eq(documents.status, 'delivered'), eq(documents.status, 'renewed')),
+      lte(documents.created_at, new Date(threshold))
     ))
-    .orderBy(deliveries.id) as PendingReminder[];
+    .orderBy(deliveries.id);
 }
 
 /** Marque une remise comme relancée (une seule relance par remise, D1). */
@@ -295,7 +295,7 @@ export async function markDeliveryReminded(deliveryId: number): Promise<void> {
  */
 export async function sweepAcceptanceReminders(daysOverride?: number, sender?: (mail: ReminderMail) => Promise<void>): Promise<number> {
   const days = daysOverride ?? Math.max(0, Number(await getSetting('acceptance_reminder_days') ?? 7));
-  const pending = pendingAcceptanceReminders(days);
+  const pending = await pendingAcceptanceReminders(days);
   if (pending.length === 0) return 0;
   const siteName = await getSetting('site_name') ?? 'AfroDocs';
   let sent = 0;
@@ -350,7 +350,7 @@ export async function recentRejections(limit = 15): Promise<{
     .innerJoin(users, eq(users.id, deliveries.user_id))
     .innerJoin(documents, eq(documents.id, deliveries.document_id))
     .leftJoin(documentTypes, eq(documentTypes.id, documents.document_type_id))
-    .where(eq(deliveries.accepted, 0))
+    .where(eq(deliveries.accepted, false))
     .orderBy(desc(deliveries.id))
     .limit(limit);
 
@@ -360,7 +360,7 @@ export async function recentRejections(limit = 15): Promise<{
     user_email: r.user_email,
     document_id: r.document_id,
     doc_title: r.doc_title,
-    type_name: r.type_name,
+    type_name: r.type_name ?? '',
     country: r.country,
     rejection_reason: isRejectionReason(r.rejection_reason) ? r.rejection_reason : null,
     details: r.details === null || r.details === undefined ? null : String(r.details),

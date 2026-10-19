@@ -8,6 +8,8 @@ import { getSetting } from '../services/settings.js';
 import { sendAccountBlockedEmail, sendAccountReactivatedEmail } from '../services/mailer.js';
 import { logAudit, extractIp } from '../services/audit.js';
 import { createChildLogger } from '../services/logger.js';
+import { users, documents, transactions } from '../schema.js';
+import { eq, sql, and } from 'drizzle-orm';
 
 const log = createChildLogger('admin-users');
 
@@ -18,50 +20,46 @@ function safe(u: { id: number; email: string; name: string; role: string; credit
   return u;
 }
 
-router.get('/', (_req: Request, res: Response) => {
-  const rows = db
-    .prepare(
-      `SELECT u.id, u.email, u.name, u.role, u.credits, u.is_active, u.created_at, u.last_login_at,
-              (SELECT COUNT(*) FROM documents d WHERE d.user_id = u.id) as documents_count,
-              (SELECT COALESCE(SUM(credits_charged),0) FROM documents d WHERE d.user_id = u.id AND d.status='generated') as credits_spent
-       FROM users u ORDER BY u.id DESC`
-    )
-    .all() as {
-    id: number;
-    email: string;
-    name: string;
-    role: string;
-    credits: number;
-    is_active: number;
-    created_at: string;
-    last_login_at: string | null;
-    documents_count: number;
-    credits_spent: number;
-  }[];
-  res.json({ users: rows.map(safe) });
+router.get('/', async (_req: Request, res: Response) => {
+  const rows = await db.select({
+    id: users.id,
+    email: users.email,
+    name: users.name,
+    role: users.role,
+    credits: users.credits,
+    is_active: users.is_active,
+    created_at: users.created_at,
+    last_login_at: users.last_login_at,
+  }).from(users).orderBy(users.id);
+  // documents_count et credits_spent nécessitent des sous-requêtes : on les calcule via des requêtes séparées
+  const enriched = await Promise.all(rows.map(async (u) => {
+    const docsCount = await db.select({ count: sql<number>`COUNT(*)` }).from(documents).where(eq(documents.user_id, u.id));
+    const spent = await db.select({ sum: sql<number>`COALESCE(SUM(credits_charged),0)` }).from(documents).where(and(eq(documents.user_id, u.id), eq(documents.status, 'generated')));
+    return { ...u, documents_count: Number(docsCount[0]?.count ?? 0), credits_spent: Number(spent[0]?.sum ?? 0) };
+  }));
+  res.json({ users: enriched.map((r) => safe(r as never)) });
 });
 
-router.post('/', (req: Request, res: Response) => {
+router.post('/', async (req: Request, res: Response) => {
   const parsed = z
     .object({ email: z.string().email(), name: z.string().min(2), password: z.string().min(8), role: z.enum(['admin', 'user']).default('user'), credits: z.number().min(0).default(0) })
     .safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Données invalides' });
   const { email, name, password, role, credits } = parsed.data;
-  if (db.prepare('SELECT id FROM users WHERE email = ?').get(email.toLowerCase())) {
+  const existing = await db.select({ id: users.id }).from(users).where(eq(users.email, email.toLowerCase())).limit(1);
+  if (existing[0]) {
     return res.status(409).json({ error: 'Adresse e-mail déjà utilisée' });
   }
   const hash = bcrypt.hashSync(password, 10);
-  const info = db.prepare('INSERT INTO users (email, name, password_hash, role, credits, is_active) VALUES (?,?,?,?,?,1)').run(email.toLowerCase(), name, hash, role, credits);
-  res.status(201).json({ user: { id: Number(info.lastInsertRowid), email, name, role, credits, is_active: 1 } });
+  const result = await db.insert(users).values({ email: email.toLowerCase(), name, password_hash: hash, role, credits, is_active: true }).returning({ id: users.id });
+  res.status(201).json({ user: { id: result[0].id, email, name, role, credits, is_active: true } });
 });
 
-router.patch('/:id', (req: Request, res: Response) => {
+router.patch('/:id', async (req: Request, res: Response) => {
   const id = Number(req.params.id);
   const { userId: adminId } = req as Request & { userId: number };
-  const user = db.prepare('SELECT id, name, email, is_active FROM users WHERE id = ?').get(id) as
-    | { id: number; name: string; email: string; is_active: number }
-    | undefined;
-  if (!user) return res.status(404).json({ error: 'Utilisateur introuvable' });
+  const user = await db.select({ id: users.id, name: users.name, email: users.email, is_active: users.is_active }).from(users).where(eq(users.id, id)).limit(1);
+  if (!user[0]) return res.status(404).json({ error: 'Utilisateur introuvable' });
 
   // H7 sécurité : un admin ne peut pas modifier son propre rôle, statut ou mot de passe.
   if (id === adminId) {
@@ -84,105 +82,97 @@ router.patch('/:id', (req: Request, res: Response) => {
     .safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Données invalides' });
 
-  const updates: string[] = [];
-  const values: unknown[] = [];
+  const updates: Record<string, unknown> = {};
   // C2 sécurité : trace des actions nécessitant invalidation de session.
   let invalidateOnBlock = false;
   let invalidateOnPassword = false;
 
   if (parsed.data.name !== undefined) {
-    updates.push('name = ?');
-    values.push(parsed.data.name);
+    updates.name = parsed.data.name;
   }
   if (parsed.data.role !== undefined) {
-    updates.push('role = ?');
-    values.push(parsed.data.role);
+    updates.role = parsed.data.role;
   }
   if (parsed.data.is_active !== undefined) {
-    updates.push('is_active = ?');
-    values.push(parsed.data.is_active ? 1 : 0);
+    updates.is_active = parsed.data.is_active;
     // Trace du blocage : motif + date lors d'un blocage manuel, effacement à la réactivation.
     if (parsed.data.is_active) {
-      updates.push("blocked_at = NULL");
-      updates.push("block_reason = NULL");
+      updates.blocked_at = null;
+      updates.block_reason = null;
       // Nouveau cycle de sanctions : l'avertissement (délai de grâce) repart de zéro.
-      updates.push("rework_warned_at = NULL");
-      updates.push("rework_grace_count = 0");
+      updates.rework_warned_at = null;
+      updates.rework_grace_count = 0;
     } else {
-      updates.push("blocked_at = datetime('now')");
+      updates.blocked_at = new Date();
       // Motif personnalisable (page « Refus du harness ») ou motif par défaut.
-      updates.push('block_reason = ?');
-      values.push(parsed.data.block_reason?.trim() || 'Blocage manuel par un administrateur');
+      updates.block_reason = parsed.data.block_reason?.trim() || 'Blocage manuel par un administrateur';
       // C2 : invalidation de session si blocage
-      if (user.is_active === 1) invalidateOnBlock = true;
+      if (user[0].is_active) invalidateOnBlock = true;
     }
   }
   if (parsed.data.password !== undefined) {
-    updates.push('password_hash = ?');
-    values.push(bcrypt.hashSync(parsed.data.password, 10));
+    updates.password_hash = bcrypt.hashSync(parsed.data.password, 10);
     // C2 : invalidation de session si changement de mot de passe
     invalidateOnPassword = true;
   }
   if (parsed.data.credits !== undefined) {
     if (parsed.data.credits_op === 'add') {
-      updates.push('credits = credits + ?');
-      values.push(parsed.data.credits);
+      updates.credits = sql`${users.credits} + ${parsed.data.credits}`;
       if (parsed.data.credits >= 0) {
-        db.prepare("INSERT INTO transactions (user_id, amount, type, description) VALUES (?,?, 'bonus', ?)").run(id, parsed.data.credits, 'Ajustement de crédits par un administrateur');
+        await db.insert(transactions).values({ user_id: id, amount: parsed.data.credits, type: 'bonus', description: 'Ajustement de crédits par un administrateur' });
       } else {
-        db.prepare("INSERT INTO transactions (user_id, amount, type, description) VALUES (?,?, 'charge', ?)").run(id, parsed.data.credits, 'Ajustement de crédits par un administrateur');
+        await db.insert(transactions).values({ user_id: id, amount: parsed.data.credits, type: 'charge', description: 'Ajustement de crédits par un administrateur' });
       }
     } else {
-      const delta = parsed.data.credits - ((db.prepare('SELECT credits FROM users WHERE id = ?').get(id) as { credits: number }).credits ?? 0);
-      updates.push('credits = ?');
-      values.push(parsed.data.credits);
+      const current = await db.select({ credits: users.credits }).from(users).where(eq(users.id, id)).limit(1);
+      const delta = parsed.data.credits - (current[0]?.credits ?? 0);
+      updates.credits = parsed.data.credits;
       if (delta !== 0) {
-        db.prepare("INSERT INTO transactions (user_id, amount, type, description) VALUES (?,?, 'bonus', ?)").run(id, delta, 'Ajustement de crédits par un administrateur');
+        await db.insert(transactions).values({ user_id: id, amount: delta, type: 'bonus', description: 'Ajustement de crédits par un administrateur' });
       }
     }
   }
 
-  if (updates.length > 0) {
-    db.prepare(`UPDATE users SET ${updates.join(', ')} WHERE id = ?`).run(...values, id);
+  if (Object.keys(updates).length > 0) {
+    await db.update(users).set(updates as any).where(eq(users.id, id));
   }
 
   // C2 sécurité : invalider les sessions après l'écriture en base.
   if (invalidateOnBlock || invalidateOnPassword) {
-    invalidateUserSessions(id);
+    await invalidateUserSessions(id);
   }
 
   // Audit logging (Phase 2) : trace structurée des actions critiques admin.
-  // adminId déjà extrait plus haut pour la garde H7.
   const ip = extractIp(req);
-  if (parsed.data.is_active === false && user.is_active === 1) {
+  if (parsed.data.is_active === false && user[0].is_active === true) {
     logAudit({ userId: adminId, action: 'user.block', targetType: 'user', targetId: id,
-      details: { reason: parsed.data.block_reason?.trim() || 'Blocage manuel', email: user.email }, ipAddress: ip });
+      details: { reason: parsed.data.block_reason?.trim() || 'Blocage manuel', email: user[0].email }, ipAddress: ip });
   }
-  if (parsed.data.is_active === true && user.is_active === 0) {
+  if (parsed.data.is_active === true && user[0].is_active === false) {
     logAudit({ userId: adminId, action: 'user.unblock', targetType: 'user', targetId: id,
-      details: { email: user.email }, ipAddress: ip });
+      details: { email: user[0].email }, ipAddress: ip });
   }
   if (parsed.data.role !== undefined) {
     logAudit({ userId: adminId, action: 'user.role_change', targetType: 'user', targetId: id,
-      details: { new_role: parsed.data.role, email: user.email }, ipAddress: ip });
+      details: { new_role: parsed.data.role, email: user[0].email }, ipAddress: ip });
   }
   if (parsed.data.password !== undefined) {
     logAudit({ userId: adminId, action: 'user.password_change', targetType: 'user', targetId: id,
-      details: { email: user.email }, ipAddress: ip });
+      details: { email: user[0].email }, ipAddress: ip });
   }
   if (parsed.data.credits !== undefined) {
     logAudit({ userId: adminId, action: 'user.credits_adjust', targetType: 'user', targetId: id,
-      details: { amount: parsed.data.credits, op: parsed.data.credits_op, email: user.email }, ipAddress: ip });
+      details: { amount: parsed.data.credits, op: parsed.data.credits_op, email: user[0].email }, ipAddress: ip });
   }
 
   // E-mail de blocage lors d'un blocage manuel (transition actif → bloqué uniquement,
   // pour éviter les doublons) — fire-and-forget : ne doit jamais faire échouer la réponse.
-  if (parsed.data.is_active === false && user.is_active === 1) {
+  if (parsed.data.is_active === false && user[0].is_active === true) {
     const reason = parsed.data.block_reason?.trim() || undefined;
     sendAccountBlockedEmail({
-      userName: user.name,
-      userEmail: user.email,
-      siteName: getSetting('site_name') ?? 'AfroDocs',
+      userName: user[0].name,
+      userEmail: user[0].email,
+      siteName: await getSetting('site_name') ?? 'AfroDocs',
       blockedBy: 'manual',
       ...(reason ? { reason } : {}),
     }).catch((mailErr) => {
@@ -192,23 +182,23 @@ router.patch('/:id', (req: Request, res: Response) => {
 
   // E-mail de réactivation lors d'une réactivation manuelle (transition bloqué → actif
   // uniquement) — fire-and-forget : ne doit jamais faire échouer la réponse.
-  if (parsed.data.is_active === true && user.is_active === 0) {
+  if (parsed.data.is_active === true && user[0].is_active === false) {
     sendAccountReactivatedEmail({
-      userName: user.name,
-      userEmail: user.email,
-      siteName: getSetting('site_name') ?? 'AfroDocs',
+      userName: user[0].name,
+      userEmail: user[0].email,
+      siteName: await getSetting('site_name') ?? 'AfroDocs',
     }).catch((mailErr) => {
       log.error({ err: mailErr }, 'Échec de l\'envoi de l\'e-mail de réactivation.');
     });
   }
 
-  const row = db.prepare('SELECT id, email, name, role, credits, is_active, created_at FROM users WHERE id = ?').get(id);
-  res.json({ user: safe(row as never) });
+  const row = await db.select({ id: users.id, email: users.email, name: users.name, role: users.role, credits: users.credits, is_active: users.is_active, created_at: users.created_at }).from(users).where(eq(users.id, id)).limit(1);
+  res.json({ user: safe(row[0] as never) });
 });
 
-router.get('/:id/transactions', (req: Request, res: Response) => {
+router.get('/:id/transactions', async (req: Request, res: Response) => {
   const id = Number(req.params.id);
-  const tx = db.prepare('SELECT * FROM transactions WHERE user_id = ? ORDER BY id DESC LIMIT 100').all(id);
+  const tx = await db.select().from(transactions).where(eq(transactions.user_id, id)).orderBy(transactions.id).limit(100);
   res.json({ transactions: tx });
 });
 

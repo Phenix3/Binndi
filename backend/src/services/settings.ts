@@ -53,7 +53,7 @@ export async function setSetting(key: string, value: string): Promise<void> {
 export async function getCurrency(code: string): Promise<Currency | null> {
   const row = await db.select().from(currencies).where(eq(currencies.code, code)).limit(1);
   if (!row[0]) return null;
-  return { ...row[0], is_active: Boolean(row[0].is_active) };
+  return { ...row[0], is_active: Boolean(row[0].is_active), position: row[0].position as Currency['position'] };
 }
 
 export async function listCurrencies(activeOnly = false): Promise<Currency[]> {
@@ -61,7 +61,7 @@ export async function listCurrencies(activeOnly = false): Promise<Currency[]> {
   const rows = activeOnly
     ? await query.where(eq(currencies.is_active, true)).orderBy(asc(currencies.name))
     : await query.orderBy(asc(currencies.name));
-  return rows.map((r) => ({ ...r, is_active: Boolean(r.is_active) }));
+  return rows.map((r) => ({ ...r, is_active: Boolean(r.is_active), position: r.position as Currency['position'] }));
 }
 
 export async function getSettings(): Promise<Settings> {

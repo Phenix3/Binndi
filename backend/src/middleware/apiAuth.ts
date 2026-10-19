@@ -16,7 +16,7 @@ const KEY_PREFIX = 'ak_live_';
  * Lit Authorization: Bearer ak_..., vérifie la clé, injecte req.tenantId.
  * Réponses : 401 si clé absente/invalide, 403 si tenant suspendu.
  */
-export function requireApiKey(req: Request, res: Response, next: NextFunction) {
+export async function requireApiKey(req: Request, res: Response, next: NextFunction) {
   const header = req.headers.authorization;
   if (!header || !header.startsWith('Bearer ')) {
     return res.status(401).json({ error: 'Clé API requise (Authorization: Bearer ak_...)' });
@@ -27,12 +27,12 @@ export function requireApiKey(req: Request, res: Response, next: NextFunction) {
     return res.status(401).json({ error: 'Clé API invalide' });
   }
 
-  const apiKey = verifyApiKey(rawKey);
+  const apiKey = await verifyApiKey(rawKey);
   if (!apiKey) {
     return res.status(401).json({ error: 'Clé API invalide ou révoquée' });
   }
 
-  const tenant = getTenantById(apiKey.tenant_id);
+  const tenant = await getTenantById(apiKey.tenant_id);
   if (!tenant) {
     return res.status(403).json({ error: 'Tenant introuvable' });
   }

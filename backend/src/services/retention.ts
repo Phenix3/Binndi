@@ -1,6 +1,6 @@
 import { db } from '../db.js';
 import { paymentOrders, auditLogs } from '../schema.js';
-import { eq, lt } from 'drizzle-orm';
+import { eq, lt, and, not, isNotNull, or } from 'drizzle-orm';
 
 /**
  * Politique de rétention des données (Phase 2 sécurité) :
@@ -18,8 +18,7 @@ async function purgeOldWebhookPayloads(): Promise<number> {
   const ninetyDaysAgo = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
   const result = await db.update(paymentOrders)
     .set({ webhook_payload: null })
-    .where(eq(paymentOrders.webhook_payload, null).not())
-    .where(lt(paymentOrders.created_at, ninetyDaysAgo));
+    .where(and(isNotNull(paymentOrders.webhook_payload), lt(paymentOrders.created_at, ninetyDaysAgo)));
   return result.rowCount ?? 0;
 }
 
@@ -34,8 +33,7 @@ async function purgeOldAuditLogs(): Promise<number> {
 async function purgeOldFailedPayments(): Promise<number> {
   const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
   const result = await db.delete(paymentOrders)
-    .where(eq(paymentOrders.status, 'failed').or(eq(paymentOrders.status, 'cancelled')))
-    .where(lt(paymentOrders.created_at, thirtyDaysAgo));
+    .where(and(or(eq(paymentOrders.status, 'failed'), eq(paymentOrders.status, 'cancelled')), lt(paymentOrders.created_at, thirtyDaysAgo)));
   return result.rowCount ?? 0;
 }
 

@@ -1,6 +1,6 @@
 import { db } from '../db.js';
 import { users, transactions } from '../schema.js';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 
 export async function getBalance(userId: number): Promise<number> {
   const row = await db.select({ credits: users.credits }).from(users).where(eq(users.id, userId)).limit(1);
@@ -9,7 +9,7 @@ export async function getBalance(userId: number): Promise<number> {
 
 export async function creditUser(userId: number, amount: number, type: 'purchase' | 'bonus' | 'refund', description: string, reference?: string): Promise<void> {
   await db.transaction(async (tx) => {
-    await tx.update(users).set({ credits: users.credits + amount }).where(eq(users.id, userId));
+    await tx.update(users).set({ credits: sql`${users.credits} + ${amount}` }).where(eq(users.id, userId));
     await tx.insert(transactions).values({
       user_id: userId,
       amount,
@@ -22,7 +22,7 @@ export async function creditUser(userId: number, amount: number, type: 'purchase
 
 export async function debitUser(userId: number, amount: number, description: string): Promise<void> {
   await db.transaction(async (tx) => {
-    await tx.update(users).set({ credits: users.credits - amount }).where(eq(users.id, userId));
+    await tx.update(users).set({ credits: sql`${users.credits} - ${amount}` }).where(eq(users.id, userId));
     await tx.insert(transactions).values({
       user_id: userId,
       amount: -amount,
@@ -34,7 +34,7 @@ export async function debitUser(userId: number, amount: number, description: str
 
 export async function refundUser(userId: number, amount: number, description: string): Promise<void> {
   await db.transaction(async (tx) => {
-    await tx.update(users).set({ credits: users.credits + amount }).where(eq(users.id, userId));
+    await tx.update(users).set({ credits: sql`${users.credits} + ${amount}` }).where(eq(users.id, userId));
     await tx.insert(transactions).values({
       user_id: userId,
       amount,
@@ -59,7 +59,7 @@ export async function debitUserAtomic(userId: number, amount: number, descriptio
   await db.transaction(async (tx) => {
     const row = await tx.select({ credits: users.credits }).from(users).where(eq(users.id, userId)).limit(1);
     if (!row[0] || row[0].credits < amount) return; // rollback automatique
-    await tx.update(users).set({ credits: users.credits - amount }).where(eq(users.id, userId));
+    await tx.update(users).set({ credits: sql`${users.credits} - ${amount}` }).where(eq(users.id, userId));
     await tx.insert(transactions).values({
       user_id: userId,
       amount: -amount,

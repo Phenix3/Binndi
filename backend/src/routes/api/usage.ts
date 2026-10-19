@@ -1,5 +1,8 @@
 import { Router } from 'express';
 import { db } from '../../db.js';
+import { tenants } from '../../schema.js';
+import { usageCounters } from '../../schema.js';
+import { eq, and } from 'drizzle-orm';
 
 const router = Router();
 
@@ -13,47 +16,36 @@ function getCurrentPeriod(): string {
 }
 
 // GET /api/v1/usage — Consommation du mois en cours
-router.get('/', (req, res) => {
+router.get('/', async (req, res) => {
   const tenantId = getTenantId(req);
   const period = getCurrentPeriod();
 
-  const tenant = db.prepare('SELECT quota_documents_month, quota_credits_month FROM tenants WHERE id = ?').get(tenantId) as
-    | { quota_documents_month: number; quota_credits_month: number }
-    | undefined;
-  if (!tenant) {
+  const tenant = await db.select({ quota_documents_month: tenants.quota_documents_month, quota_credits_month: tenants.quota_credits_month }).from(tenants).where(eq(tenants.id, tenantId)).limit(1);
+  if (!tenant[0]) {
     return res.status(404).json({ error: 'Tenant introuvable' });
   }
 
-  const usage = db
-    .prepare('SELECT * FROM usage_counters WHERE tenant_id = ? AND period = ?')
-    .get(tenantId, period) as { documents_used: number; rework_used: number; credits_used: number } | undefined;
+  const usage = await db.select({ documents_used: usageCounters.documents_used, rework_used: usageCounters.rework_used, credits_used: usageCounters.credits_used }).from(usageCounters).where(and(eq(usageCounters.tenant_id, tenantId), eq(usageCounters.period, period))).limit(1);
 
+  const u = usage[0];
   res.json({
     data: {
       period,
-      documents_used: usage?.documents_used ?? 0,
-      documents_limit: tenant.quota_documents_month,
-      documents_remaining: Math.max(0, tenant.quota_documents_month - (usage?.documents_used ?? 0)),
-      credits_used: usage?.credits_used ?? 0,
-      credits_limit: tenant.quota_credits_month,
-      credits_remaining: Math.max(0, tenant.quota_credits_month - (usage?.credits_used ?? 0)),
+      documents_used: u?.documents_used ?? 0,
+      documents_limit: tenant[0].quota_documents_month,
+      documents_remaining: Math.max(0, tenant[0].quota_documents_month - (u?.documents_used ?? 0)),
+      credits_used: u?.credits_used ?? 0,
+      credits_limit: tenant[0].quota_credits_month,
+      credits_remaining: Math.max(0, tenant[0].quota_credits_month - (u?.credits_used ?? 0)),
     },
   });
 });
 
 // GET /api/v1/usage/history — Historique des 12 derniers mois
-router.get('/history', (req, res) => {
+router.get('/history', async (req, res) => {
   const tenantId = getTenantId(req);
 
-  const history = db
-    .prepare(`
-      SELECT period, documents_used, rework_used, credits_used
-      FROM usage_counters
-      WHERE tenant_id = ?
-      ORDER BY period DESC
-      LIMIT 12
-    `)
-    .all(tenantId) as Array<{ period: string; documents_used: number; rework_used: number; credits_used: number }>;
+  const history = await db.select({ period: usageCounters.period, documents_used: usageCounters.documents_used, rework_used: usageCounters.rework_used, credits_used: usageCounters.credits_used }).from(usageCounters).where(eq(usageCounters.tenant_id, tenantId)).orderBy(usageCounters.period).limit(12);
 
   res.json({ data: history });
 });

@@ -2,6 +2,8 @@ import crypto from 'node:crypto';
 import { db } from '../db.js';
 import { logger } from './logger.js';
 import type { TenantWebhookEvent } from '../types.js';
+import { tenants, webhookDeliveries } from '../schema.js';
+import { eq, and, sql, or } from 'drizzle-orm';
 
 const log = logger.child({ module: 'webhooks' });
 
@@ -18,7 +20,7 @@ export function signWebhookPayload(webhookSecret: string, payload: string): stri
 
 /**
  * Envoie un webhook à l'URL configurée pour un tenant.
- * 
+ *
  * - Crée une entrée dans webhook_deliveries (statut pending)
  * * Tente l'envoi HTTP POST avec signature HMAC
  * - En cas d'échec, programme un retry avec backoff exponentiel
@@ -29,30 +31,30 @@ export async function dispatchWebhook(
   event: TenantWebhookEvent,
   payload: Record<string, unknown>
 ): Promise<void> {
-  const tenant = db.prepare('SELECT webhook_url, webhook_secret FROM tenants WHERE id = ?').get(tenantId) as
-    | { webhook_url: string | null; webhook_secret: string | null }
-    | undefined;
+  const tenantRow = await db.select({ webhook_url: tenants.webhook_url, webhook_secret: tenants.webhook_secret }).from(tenants).where(eq(tenants.id, tenantId)).limit(1);
+  const t = tenantRow[0];
 
-  if (!tenant || !tenant.webhook_url || !tenant.webhook_secret) {
+  if (!t || !t.webhook_url || !t.webhook_secret) {
     // Pas de webhook configuré — ignorer silencieusement
     return;
   }
 
   const payloadStr = JSON.stringify(payload);
-  const signature = signWebhookPayload(tenant.webhook_secret, payloadStr);
+  const signature = signWebhookPayload(t.webhook_secret, payloadStr);
 
   // Insérer la livraison en attente
-  const insertResult = db
-    .prepare(`
-      INSERT INTO webhook_deliveries (tenant_id, event, payload, status, attempts, created_at)
-      VALUES (?, ?, ?, 'pending', 0, datetime('now'))
-    `)
-    .run(tenantId, event, payloadStr);
+  const insertResult = await db.insert(webhookDeliveries).values({
+    tenant_id: tenantId,
+    event,
+    payload: payloadStr,
+    status: 'pending',
+    attempts: 0,
+  }).returning({ id: webhookDeliveries.id });
 
-  const deliveryId = Number(insertResult.lastInsertRowid);
+  const deliveryId = insertResult[0].id;
 
   // Tenter l'envoi immédiatement (fire-and-forget, ne pas bloquer)
-  attemptWebhookDelivery(deliveryId, tenant.webhook_url, signature, payloadStr, 0).catch(() => {
+  attemptWebhookDelivery(deliveryId, t.webhook_url, signature, payloadStr, 0).catch(() => {
     // L'erreur est déjà loggée dans attemptWebhookDelivery
   });
 }
@@ -84,7 +86,7 @@ async function attemptWebhookDelivery(
 
     if (response.ok) {
       // Succès — marquer comme délivré
-      db.prepare("UPDATE webhook_deliveries SET status = 'delivered', last_attempt_at = datetime('now') WHERE id = ?").run(deliveryId);
+      await db.update(webhookDeliveries).set({ status: 'delivered', last_attempt_at: new Date() }).where(eq(webhookDeliveries.id, deliveryId));
       log.info({ deliveryId, attempt: attemptNumber }, 'Webhook délivré.');
       return;
     }
@@ -97,11 +99,11 @@ async function attemptWebhookDelivery(
     log.warn({ deliveryId, attempt: attemptNumber, error: errorMessage }, 'Tentative de webhook échouée.');
 
     // Marquer la tentative
-    db.prepare("UPDATE webhook_deliveries SET attempts = attempts + 1, last_attempt_at = datetime('now'), last_error = ? WHERE id = ?").run(errorMessage, deliveryId);
+    await db.update(webhookDeliveries).set({ attempts: sql`${webhookDeliveries.attempts} + 1`, last_attempt_at: new Date(), last_error: errorMessage }).where(eq(webhookDeliveries.id, deliveryId));
 
     if (attemptNumber >= MAX_ATTEMPTS) {
       // Épuisé — marquer comme échoué définitivement
-      db.prepare("UPDATE webhook_deliveries SET status = 'failed' WHERE id = ?").run(deliveryId);
+      await db.update(webhookDeliveries).set({ status: 'failed' }).where(eq(webhookDeliveries.id, deliveryId));
       log.error({ deliveryId, attempts: MAX_ATTEMPTS, error: errorMessage }, 'Webhook échoué après tous les retries.');
       return;
     }
@@ -121,46 +123,36 @@ async function attemptWebhookDelivery(
  * Récupère les livraisons de webhook en attente ou échouées pour un tenant.
  * Utile pour un admin qui veut rejouer des webhooks.
  */
-export function getPendingWebhookDeliveries(tenantId: number): Array<{
+export async function getPendingWebhookDeliveries(tenantId: number): Promise<Array<{
   id: number;
   event: string;
   attempts: number;
   last_error: string | null;
-  created_at: string;
-}> {
-  return db
-    .prepare(`
-      SELECT id, event, attempts, last_error, created_at
-      FROM webhook_deliveries
-      WHERE tenant_id = ? AND status IN ('pending', 'failed')
-      ORDER BY created_at DESC
-      LIMIT 50
-    `)
-    .all(tenantId) as Array<{ id: number; event: string; attempts: number; last_error: string | null; created_at: string }>;
+  created_at: Date;
+}>> {
+  const rows = await db.select({ id: webhookDeliveries.id, event: webhookDeliveries.event, attempts: webhookDeliveries.attempts, last_error: webhookDeliveries.last_error, created_at: webhookDeliveries.created_at }).from(webhookDeliveries).where(and(eq(webhookDeliveries.tenant_id, tenantId), or(eq(webhookDeliveries.status, 'pending'), eq(webhookDeliveries.status, 'failed')))).orderBy(webhookDeliveries.created_at).limit(50);
+  return rows;
 }
 
 /**
  * Rejoue une livraison de webhook échouée (remet en statut pending et relance l'envoi).
  */
-export function replayWebhookDelivery(deliveryId: number, tenantId: number): boolean {
-  const row = db.prepare('SELECT * FROM webhook_deliveries WHERE id = ? AND tenant_id = ? AND status = ?').get(deliveryId, tenantId, 'failed') as
-    | { id: number; event: string; payload: string } | undefined;
+export async function replayWebhookDelivery(deliveryId: number, tenantId: number): Promise<boolean> {
+  const row = await db.select({ id: webhookDeliveries.id, event: webhookDeliveries.event, payload: webhookDeliveries.payload }).from(webhookDeliveries).where(and(eq(webhookDeliveries.id, deliveryId), eq(webhookDeliveries.tenant_id, tenantId), eq(webhookDeliveries.status, 'failed'))).limit(1);
 
-  if (!row) return false;
+  if (!row[0]) return false;
 
-  // Récupérer l'URL et le secret du tenant
-  const tenant = db.prepare('SELECT webhook_url, webhook_secret FROM tenants WHERE id = ?').get(tenantId) as
-    | { webhook_url: string | null; webhook_secret: string | null }
-    | undefined;
+  const tenantRow = await db.select({ webhook_url: tenants.webhook_url, webhook_secret: tenants.webhook_secret }).from(tenants).where(eq(tenants.id, tenantId)).limit(1);
+  const t = tenantRow[0];
 
-  if (!tenant?.webhook_url || !tenant.webhook_secret) return false;
+  if (!t?.webhook_url || !t.webhook_secret) return false;
 
   // Remettre en pending et rejouer
-  db.prepare("UPDATE webhook_deliveries SET status = 'pending', attempts = 0, last_error = NULL, last_attempt_at = NULL WHERE id = ?").run(deliveryId);
+  await db.update(webhookDeliveries).set({ status: 'pending', attempts: 0, last_error: null, last_attempt_at: null }).where(eq(webhookDeliveries.id, deliveryId));
 
-  const signature = signWebhookPayload(tenant.webhook_secret, row.payload);
+  const signature = signWebhookPayload(t.webhook_secret, String(row[0].payload));
 
-  attemptWebhookDelivery(deliveryId, tenant.webhook_url, signature, row.payload, 0).catch((e) => {
+  attemptWebhookDelivery(deliveryId, t.webhook_url, signature, String(row[0].payload), 0).catch((e) => {
     log.error({ deliveryId, error: e instanceof Error ? e.message : String(e) }, 'Replay de webhook échoué.');
   });
 

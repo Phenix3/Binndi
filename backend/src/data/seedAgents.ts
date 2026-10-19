@@ -3,7 +3,7 @@ import { agents } from '../schema.js';
 import { eq, sql } from 'drizzle-orm';
 
 export async function seedAgents(): Promise<void> {
-  const count = await db.select({ count: sql`count()` }).from(agents);
+  const count = await db.select({ count: sql`count(*)` }).from(agents);
   if (Number(count[0]?.count) > 0) return;
 
   await db.insert(agents).values([

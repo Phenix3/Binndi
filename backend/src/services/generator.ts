@@ -3,7 +3,7 @@ import type { Agent, DocumentType, Provider } from '../types.js';
 import { generateText, getProvider, AiError } from './ai.js';
 import { getCountry, getRegion } from '../data/countries.js';
 import { parseSections, sectionLines } from './sections.js';
-import { currencies } from '../schema.js';
+import { currencies, agents } from '../schema.js';
 import { eq } from 'drizzle-orm';
 
 export interface GenerationContext {
@@ -22,7 +22,7 @@ function renderTemplate(template: string, data: Record<string, unknown>): string
   });
 }
 
-function formatContext(ctx: GenerationContext): string {
+async function formatContext(ctx: GenerationContext): Promise<string> {
   const lines: string[] = ['### Informations fournies par l’utilisateur'];
   for (const [key, value] of Object.entries(ctx.data)) {
     if (value === undefined || value === null || value === '') continue;
@@ -56,9 +56,9 @@ function formatContext(ctx: GenerationContext): string {
 
 export async function getAgent(id: number | null): Promise<Agent | null> {
   if (!id) return null;
-  const row = await db.select().from(db.schema.agents).where(eq(db.schema.agents.id, id)).limit(1);
+  const row = await db.select().from(agents).where(eq(agents.id, id)).limit(1);
   const r = row[0];
-  return r && r.is_active ? (r as Agent) : null;
+  return r && r.is_active ? (r as unknown as Agent) : null;
 }
 
 function resolveProvider(agent: Agent): Provider | null {

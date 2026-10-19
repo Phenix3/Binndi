@@ -1,4 +1,5 @@
 import { Router, type Request, type Response } from 'express';
+import { db } from '../db.js';
 import { COUNTRIES, REGIONS } from '../data/countries.js';
 import { getSettings, getSetting, getCurrency } from '../services/settings.js';
 import { requireAuth } from '../middleware/auth.js';

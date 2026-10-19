@@ -1,4 +1,6 @@
 import { db } from '../db.js';
+import { tenants } from '../schema.js';
+import { eq } from 'drizzle-orm';
 
 // ---------- Types ----------
 
@@ -14,6 +16,8 @@ export interface Tenant {
   quota_documents_month: number;
   quota_credits_month: number;
   stripe_customer_id: string | null;
+  webhook_url: string | null;
+  webhook_secret: string | null;
   created_at: string;
 }
 
@@ -47,7 +51,7 @@ function validateSlug(slug: string): string | null {
 
 // ---------- Création ----------
 
-export function createTenant(input: CreateTenantInput): Tenant {
+export async function createTenant(input: CreateTenantInput): Promise<Tenant> {
   const name = (input.name || '').trim();
   if (!name) throw new Error('name est requis');
 
@@ -55,37 +59,45 @@ export function createTenant(input: CreateTenantInput): Tenant {
   if (slugError) throw new Error(slugError);
 
   const slug = (input.slug || '').trim().toLowerCase();
-  const existing = db.prepare('SELECT id FROM tenants WHERE slug = ?').get(slug);
-  if (existing) throw new Error(`slug « ${slug} » est déjà utilisé`);
+  const existing = await db.select({ id: tenants.id }).from(tenants).where(eq(tenants.slug, slug)).limit(1);
+  if (existing[0]) throw new Error(`slug « ${slug} » est déjà utilisé`);
 
   const plan: TenantPlan = input.plan || 'trial';
   const quotas = PLAN_QUOTAS[plan] ?? PLAN_QUOTAS.trial;
   const quotaDocs = input.quota_documents_month ?? quotas.documents;
   const quotaCredits = input.quota_credits_month ?? quotas.credits;
 
-  const result = db
-    .prepare(
-      `INSERT INTO tenants (name, slug, plan, status, quota_documents_month, quota_credits_month, stripe_customer_id)
-       VALUES (?, ?, ?, ?, ?, ?, null)`
-    )
-    .run(name, slug, plan, plan === 'trial' ? 'trial' : 'trial', quotaDocs, quotaCredits);
+  const result = await db.insert(tenants).values({
+    name,
+    slug,
+    plan,
+    status: plan === 'trial' ? 'trial' : 'trial',
+    quota_documents_month: quotaDocs,
+    quota_credits_month: quotaCredits,
+    stripe_customer_id: null,
+    webhook_url: null,
+    webhook_secret: null,
+  }).returning({ id: tenants.id });
 
-  const tenant = db.prepare('SELECT * FROM tenants WHERE id = ?').get(result.lastInsertRowid) as Tenant;
-  return tenant;
+  const tenant = await db.select().from(tenants).where(eq(tenants.id, result[0].id)).limit(1);
+  return tenant[0] as unknown as Tenant;
 }
 
 // ---------- Requêtes ----------
 
-export function getTenantById(id: number): Tenant | null {
-  return (db.prepare('SELECT * FROM tenants WHERE id = ?').get(id) as Tenant) || null;
+export async function getTenantById(id: number): Promise<Tenant | null> {
+  const row = await db.select().from(tenants).where(eq(tenants.id, id)).limit(1);
+  return (row[0] as unknown as Tenant) || null;
 }
 
-export function getTenantBySlug(slug: string): Tenant | null {
-  return (db.prepare('SELECT * FROM tenants WHERE slug = ?').get(slug) as Tenant) || null;
+export async function getTenantBySlug(slug: string): Promise<Tenant | null> {
+  const row = await db.select().from(tenants).where(eq(tenants.slug, slug)).limit(1);
+  return (row[0] as unknown as Tenant) || null;
 }
 
-export function listTenants(): Tenant[] {
-  return db.prepare('SELECT * FROM tenants ORDER BY created_at DESC').all() as Tenant[];
+export async function listTenants(): Promise<Tenant[]> {
+  const rows = await db.select().from(tenants).orderBy(tenants.created_at);
+  return rows as unknown as Tenant[];
 }
 
 // ---------- Helpers ----------

@@ -190,7 +190,7 @@ export const documentTypes = pgTable('document_types', {
   created_at: timestamp('created_at').notNull().defaultNow(),
   template: text('template').notNull().default('letter'),
   template_config: jsonb('template_config').notNull().default({}),
-  name_col: text('name').notNull().default(''),
+  name_col: text('name_col').notNull().default(''),
   tenant_id: integer('tenant_id'),
 }, (table) => ({
   tenantIdx: index('idx_document_types_tenant').on(table.tenant_id),

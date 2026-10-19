@@ -3,7 +3,7 @@ import { parseVariantRow, normalizeFormatVariant, normFragment, type FormatVaria
 import { isRejectionReason } from './acceptance.js';
 import type { EnrichmentKind, FormatVariant, InstitutionKind, RejectionReason, VariantCandidate, VariantEnrichmentGroup, VariantSuggestion } from '../types.js';
 import { docFormatVariants, deliveries, documents, documentTypes, users, variantSuggestions } from '../schema.js';
-import { eq, and, isNull, desc } from 'drizzle-orm';
+import { eq, and, isNull, isNotNull, desc } from 'drizzle-orm';
 
 /**
  * Enrichissement semi-automatique des variants depuis les rejets (B4, phase 3) — VERROUILLÉ.
@@ -183,8 +183,8 @@ export async function rejectionInsights(limit = 30): Promise<VariantEnrichmentGr
     .innerJoin(documents, eq(deliveries.document_id, documents.id))
     .leftJoin(documentTypes, eq(documentTypes.id, documents.document_type_id))
     .leftJoin(docFormatVariants, eq(docFormatVariants.id, deliveries.format_variant_id))
-    .where(and(eq(deliveries.accepted, 0), isNotNull(deliveries.rejection_reason)))
-    .orderBy(desc(deliveries.id));
+    .where(and(eq(deliveries.accepted, false), isNotNull(deliveries.rejection_reason)))
+    .orderBy(desc(deliveries.id)) as unknown as RejectionRow[];
 
   const groups = new Map<string, GroupAcc>();
   const keyOf = (r: RejectionRow) => (r.variant_id !== null ? `v:${r.variant_id}` : `n:${r.document_type_id}:${r.country ?? ''}`);
@@ -194,13 +194,13 @@ export async function rejectionInsights(limit = 30): Promise<VariantEnrichmentGr
     if (!g) {
       let spec: unknown = {};
       try {
-        spec = r.v_spec ? JSON.parse(r.v_spec) : {};
+        spec = typeof r.v_spec === 'string' ? JSON.parse(r.v_spec) : {};
       } catch {
         /* spec corrompue → défauts */
       }
       g = {
         variant_id: r.variant_id,
-        document_type_id: r.document_type_id,
+        document_type_id: r.document_type_id ?? 0,
         type_name: r.type_name,
         country: r.variant_id !== null ? r.v_country : r.country,
         region: r.variant_id !== null ? r.v_region : r.region,
@@ -214,57 +214,59 @@ export async function rejectionInsights(limit = 30): Promise<VariantEnrichmentGr
       };
       groups.set(keyOf(r), g);
     }
-    g.by_reason.set(r.rejection_reason, (g.by_reason.get(r.rejection_reason) ?? 0) + 1);
+    const gg = g!;
+    gg.by_reason.set(r.rejection_reason, (gg.by_reason.get(r.rejection_reason) ?? 0) + 1);
     if (r.details && r.details.trim()) {
-      if (g.samples.length < 20) g.samples.push({ details: r.details, feedback_at: r.feedback_at });
-      const list = g.detailsByReason.get(r.rejection_reason) ?? [];
+      if (gg.samples.length < 20) gg.samples.push({ details: r.details, feedback_at: String(r.feedback_at) });
+      const list = gg.detailsByReason.get(r.rejection_reason) ?? [];
       list.push(r.details);
-      g.detailsByReason.set(r.rejection_reason, list);
+      gg.detailsByReason.set(r.rejection_reason, list);
     }
   }
 
   const result: VariantEnrichmentGroup[] = [];
   for (const g of groups.values()) {
-    const applied = g.variant_id !== null ? await appliedValues(g.variant_id) : [];
+    const gg = g!;
+    const applied = gg.variant_id !== null ? await appliedValues(gg.variant_id) : [];
     const appliedFor = (kind: EnrichmentKind) => applied.filter((a) => a.kind === kind).map((a) => a.value);
-    const existingFor = (kind: EnrichmentKind) => existingSpecValues(g.spec, kind);
+    const existingFor = (kind: EnrichmentKind) => existingSpecValues(gg.spec, kind);
     const candidates: VariantCandidate[] = [];
 
-    const mentionDetails = g.detailsByReason.get('mentions') ?? [];
+    const mentionDetails = gg.detailsByReason.get('mentions') ?? [];
     for (const c of extractCandidatePhrases(mentionDetails)) {
       candidates.push(toCandidate('mention', c.value, c.frequency, existingFor('mention'), appliedFor('mention')));
     }
-    const attachmentDetails = g.detailsByReason.get('pieces') ?? [];
+    const attachmentDetails = gg.detailsByReason.get('pieces') ?? [];
     for (const c of extractCandidatePhrases(attachmentDetails)) {
       candidates.push(toCandidate('attachment', c.value, c.frequency, existingFor('attachment'), appliedFor('attachment')));
     }
-    const recipientDetails = [...new Set(g.detailsByReason.get('destinataire') ?? [])];
+    const recipientDetails = [...new Set(gg.detailsByReason.get('destinataire') ?? [])];
     for (const d of recipientDetails) {
-      const freq = (g.detailsByReason.get('destinataire') ?? []).filter((x) => x === d).length;
+      const freq = (gg.detailsByReason.get('destinataire') ?? []).filter((x) => x === d).length;
       candidates.push(toCandidate('recipient', d, freq, existingFor('recipient'), appliedFor('recipient')));
     }
-    const closingDetails = [...new Set(g.detailsByReason.get('registre') ?? [])];
+    const closingDetails = [...new Set(gg.detailsByReason.get('registre') ?? [])];
     for (const d of closingDetails) {
-      const freq = (g.detailsByReason.get('registre') ?? []).filter((x) => x === d).length;
+      const freq = (gg.detailsByReason.get('registre') ?? []).filter((x) => x === d).length;
       candidates.push(toCandidate('closing', d, freq, existingFor('closing'), appliedFor('closing')));
     }
-    const by_reason = [...g.by_reason.entries()]
+    const by_reason = [...gg.by_reason.entries()]
       .map(([reason, count]) => ({ reason: reason as RejectionReason, count }))
       .sort((a, b) => b.count - a.count);
 
     result.push({
-      variant_id: g.variant_id,
-      document_type_id: g.document_type_id,
-      type_name: g.type_name,
-      country: g.country,
-      region: g.region,
-      institution_kind: g.institution_kind,
-      verified: g.verified,
-      is_active: g.is_active,
-      total_rejections: [...g.by_reason.values()].reduce((s, c) => s + c, 0),
+      variant_id: gg.variant_id,
+      document_type_id: gg.document_type_id,
+      type_name: gg.type_name,
+      country: gg.country,
+      region: gg.region,
+      institution_kind: gg.institution_kind,
+      verified: gg.verified,
+      is_active: gg.is_active,
+      total_rejections: [...gg.by_reason.values()].reduce((s, c) => s + c, 0),
       by_reason,
       candidates,
-      samples: g.samples,
+      samples: gg.samples,
     });
   }
 
@@ -294,7 +296,7 @@ export async function applyVariantSuggestion(variantId: number, kind: Enrichment
 
   let rawSpec: unknown = {};
   try {
-    rawSpec = JSON.parse(row[0].spec || '{}');
+    rawSpec = typeof row[0].spec === 'string' ? JSON.parse(row[0].spec) : {};
   } catch {
     /* spec corrompue → défauts via normalizeFormatVariant */
   }
@@ -326,6 +328,6 @@ export async function applyVariantSuggestion(variantId: number, kind: Enrichment
 
   return {
     variant: parseVariantRow(updated[0] as FormatVariantRow),
-    suggestion: suggestion[0] as VariantSuggestion,
+    suggestion: suggestion[0] as unknown as VariantSuggestion,
   };
 }

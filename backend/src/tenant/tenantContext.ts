@@ -15,19 +15,19 @@ export interface TenantRequest extends Request {
  * Ne lève jamais : si le tenant_id est invalide, injecte `undefined` et laisse le
  * middleware d'authentification (apiAuth) produire le 401/403 approprié.
  */
-export function attachTenant(req: TenantRequest, tenantId?: number): void {
+export async function attachTenant(req: TenantRequest, tenantId?: number): Promise<void> {
   if (!tenantId) return;
-  const tenant = getTenantById(tenantId);
+  const tenant = await getTenantById(tenantId);
   if (!tenant) return;
   req.tenantId = tenant.id;
   req.tenant = tenant;
 }
 
 /** Depuis un header X-Tenant-ID (appels internes / admin). */
-export function attachTenantFromHeader(req: TenantRequest): void {
+export async function attachTenantFromHeader(req: TenantRequest): Promise<void> {
   const raw = req.headers['x-tenant-id'];
   if (!raw) return;
   const tenantId = Array.isArray(raw) ? Number(raw[0]) : Number(raw);
   if (!Number.isInteger(tenantId) || tenantId <= 0) return;
-  attachTenant(req, tenantId);
+  await attachTenant(req, tenantId);
 }

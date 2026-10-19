@@ -18,7 +18,7 @@ function getTenantId(req: ApiAuthRequest): number {
  * Vérifie si le tenant peut générer un document (quota + crédits).
  * Réponse : { ok: true } ou { ok: false, reason, limit, used }
  */
-router.post('/check', (req, res) => {
+router.post('/check', async (req, res) => {
   const tenantId = getTenantId(req);
   const parsed = z
     .object({ docs: z.number().int().min(0).default(1), reworks: z.number().int().min(0).default(0), credits: z.number().int().min(0).default(0) })
@@ -32,7 +32,7 @@ router.post('/check', (req, res) => {
 
   // Vérifier document quota
   if (docs > 0) {
-    const result = consumeDocumentQuota(tenantId);
+    const result = await consumeDocumentQuota(tenantId);
     if (!result.ok) {
       return res.status(402).json({ error: result.reason, limit: result.limit, used: result.used, type: 'documents' });
     }
@@ -40,7 +40,7 @@ router.post('/check', (req, res) => {
 
   // Vérifier rework quota
   if (reworks > 0) {
-    const result = consumeReworkQuota(tenantId);
+    const result = await consumeReworkQuota(tenantId);
     if (!result.ok) {
       return res.status(402).json({ error: result.reason, limit: result.limit, used: result.used, type: 'reworks' });
     }
@@ -48,7 +48,7 @@ router.post('/check', (req, res) => {
 
   // Vérifier credits quota
   if (credits > 0) {
-    const result = consumeCreditsQuota(tenantId, credits);
+    const result = await consumeCreditsQuota(tenantId, credits);
     if (!result.ok) {
       return res.status(402).json({ error: result.reason, limit: result.limit, used: result.used, type: 'credits' });
     }
@@ -62,14 +62,14 @@ router.post('/check', (req, res) => {
 /**
  * GET /api/v1/billing/usage — Consommation du mois en cours
  */
-router.get('/usage', (req, res) => {
+router.get('/usage', async (req, res) => {
   const tenantId = getTenantId(req);
-  const plan = getPlan(tenantId);
+  const plan = await getPlan(tenantId);
   if (!plan) {
     return res.status(404).json({ error: 'Tenant introuvable' });
   }
 
-  const usage = getUsage(tenantId);
+  const usage = await getUsage(tenantId);
   const limitDocs = plan.quotas.documents;
   const limitCredits = plan.quotas.credits;
   const usedDocs = usage?.documents_used ?? 0;

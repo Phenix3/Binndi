@@ -1,5 +1,6 @@
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
+import { db } from '../db.js';
 import { requireAuth } from '../middleware/auth.js';
 import { creditUser, listTransactions, getBalance } from '../services/credits.js';
 import { getSetting } from '../services/settings.js';

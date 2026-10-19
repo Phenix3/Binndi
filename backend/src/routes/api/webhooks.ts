@@ -4,6 +4,8 @@ import { db } from '../../db.js';
 import { dispatchWebhook, getPendingWebhookDeliveries, replayWebhookDelivery, signWebhookPayload } from '../../services/webhooks.js';
 import type { TenantWebhookEvent } from '../../types.js';
 import type { ApiAuthRequest } from '../../middleware/apiAuth.js';
+import { tenants } from '../../schema.js';
+import { eq } from 'drizzle-orm';
 
 const router = Router();
 
@@ -26,18 +28,17 @@ const WEBHOOK_EVENTS: TenantWebhookEvent[] = [
 /**
  * GET /api/v1/webhooks/config — Récupère la config webhook du tenant (URL masquée, secret jamais retourné).
  */
-router.get('/config', (req, res) => {
+router.get('/config', async (req, res) => {
   const tenantId = getTenantId(req);
-  const tenant = db.prepare('SELECT webhook_url, webhook_secret FROM tenants WHERE id = ?').get(tenantId) as
-    | { webhook_url: string | null; webhook_secret: string | null }
-    | undefined;
-  if (!tenant) {
+  const tenant = await db.select({ webhook_url: tenants.webhook_url, webhook_secret: tenants.webhook_secret }).from(tenants).where(eq(tenants.id, tenantId)).limit(1);
+  if (!tenant[0]) {
     return res.status(404).json({ error: 'Tenant introuvable' });
   }
+  const t = tenant[0];
   res.json({
     data: {
-      webhook_url: tenant.webhook_url,
-      has_webhook_secret: !!tenant.webhook_secret,
+      webhook_url: t.webhook_url,
+      has_webhook_secret: !!t.webhook_secret,
       events: WEBHOOK_EVENTS,
     },
   });
@@ -51,7 +52,7 @@ const updateWebhookConfigSchema = z.object({
 /**
  * PUT /api/v1/webhooks/config — Met à jour la config webhook du tenant.
  */
-router.put('/config', (req, res) => {
+router.put('/config', async (req, res) => {
   const tenantId = getTenantId(req);
   const parsed = updateWebhookConfigSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -69,7 +70,11 @@ router.put('/config', (req, res) => {
     return res.status(400).json({ error: 'Aucun champ à mettre à jour' });
   }
 
-  db.prepare(`UPDATE tenants SET ${fields.join(', ')} WHERE id = ?`).run(...values, tenantId);
+  const setClause: Record<string, unknown> = {};
+  if (webhook_url !== undefined) setClause.webhook_url = webhook_url;
+  if (webhook_secret !== undefined) setClause.webhook_secret = webhook_secret;
+
+  await db.update(tenants).set(setClause).where(eq(tenants.id, tenantId));
   res.json({ data: { updated: true } });
 });
 

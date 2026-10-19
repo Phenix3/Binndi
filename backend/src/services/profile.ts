@@ -33,8 +33,9 @@ export async function getUserProfile(userId: number): Promise<Record<string, str
   const row = await db.select({ profile: users.profile }).from(users).where(eq(users.id, userId)).limit(1);
   if (!row[0]) return {};
   try {
-    const parsed = JSON.parse(row[0].profile ?? '{}');
-    if (parsed && typeof parsed === 'object') return parsed;
+    const raw = row[0].profile ?? {};
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (parsed && typeof parsed === 'object') return parsed as Record<string, string>;
   } catch {
     /* ignore */
   }

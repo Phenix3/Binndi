@@ -22,12 +22,12 @@ export async function getProvider(id: number | null): Promise<Provider | null> {
   if (!effectiveId) return null;
   const row = await db.select().from(providers).where(eq(providers.id, effectiveId)).limit(1);
   const r = row[0];
-  return r && r.is_active ? (r as Provider) : null;
+  return r && r.is_active ? (r as unknown as Provider) : null;
 }
 
 export async function getActiveProviders(): Promise<Provider[]> {
   const rows = await db.select().from(providers).where(eq(providers.is_active, true)).orderBy(providers.id);
-  return rows as Provider[];
+  return rows as unknown as Provider[];
 }
 
 export interface GenerateOptions {

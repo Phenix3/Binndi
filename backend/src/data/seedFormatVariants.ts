@@ -9,7 +9,7 @@ import { eq, sql } from 'drizzle-orm';
  * un format faux est pire qu'aucun.
  */
 export async function seedFormatVariants(): Promise<void> {
-  const count = await db.select({ count: sql`count()` }).from(docFormatVariants);
+  const count = await db.select({ count: sql`count(*)` }).from(docFormatVariants);
   if (Number(count[0]?.count) > 0) return;
 
   const variants: {

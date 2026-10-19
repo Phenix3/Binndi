@@ -345,7 +345,7 @@ const DOC_TYPES: SeedDocType[] = [
 export async function seedDocumentTypes(): Promise<void> {
   await backfillDocumentTypeTemplateConfigs();
 
-  const count = await db.select({ count: sql`count()` }).from(documentTypes);
+  const count = await db.select({ count: sql`count(*)` }).from(documentTypes);
   if (Number(count[0]?.count) > 0) return;
 
   const agentRows = await db.select({ id: agents.id, slug: agents.slug }).from(agents);
@@ -368,7 +368,7 @@ export async function seedDocumentTypes(): Promise<void> {
       system_prompt: dt.system_prompt,
       output_format: dt.output_format,
       template: dt.template ?? 'letter',
-      template_config: normalizeTemplateConfig(dt.template_config, dt.template ?? 'letter') as Record<string, unknown>,
+      template_config: normalizeTemplateConfig(dt.template_config, dt.template ?? 'letter') as unknown as Record<string, unknown>,
       language: 'fr',
       writer_agent_id: dt.writer_slug ? (writerBySlug.get(dt.writer_slug) ?? null) : null,
       reviewer_agent_id: dt.reviewer_slug ? (writerBySlug.get(dt.reviewer_slug) ?? null) : null,
@@ -405,7 +405,7 @@ export async function backfillDocumentTypeTemplateConfigs(): Promise<void> {
     const stored = JSON.stringify(normalizeTemplateConfig((row.template_config as Record<string, unknown>) || {}, template));
     if (stored === defaults.get(template)) {
       await db.update(documentTypes)
-        .set({ template_config: normalizeTemplateConfig(preset, template) as Record<string, unknown> })
+        .set({ template_config: normalizeTemplateConfig(preset, template) as unknown as Record<string, unknown> })
         .where(eq(documentTypes.id, row.id));
     }
   }

@@ -25,7 +25,7 @@ import { notifyAdmins } from './notifications.js';
 import { createChildLogger } from './logger.js';
 import { invalidateUserSessions } from '../middleware/auth.js';
 import { users, reworkRefusals } from '../schema.js';
-import { eq, and } from 'drizzle-orm';
+import { eq, and, not, sql } from 'drizzle-orm';
 
 const log = createChildLogger('sanctions');
 
@@ -39,10 +39,9 @@ export interface ReworkSanctionResult {
  * Renvoie null si aucun avertissement ou si le délai est illimité (0 jour).
  * Fonction pure, testable — utilisée par le service et par l'UI admin.
  */
-export function graceExpiresAt(reworkWarnedAt: string | null | undefined, graceDays: number): string | null {
+export function graceExpiresAt(reworkWarnedAt: Date | null | undefined, graceDays: number): string | null {
   if (!reworkWarnedAt || graceDays <= 0) return null;
-  const d = new Date(reworkWarnedAt.endsWith('Z') ? reworkWarnedAt : `${reworkWarnedAt}Z`);
-  if (Number.isNaN(d.getTime())) return null;
+  const d = new Date(reworkWarnedAt);
   d.setUTCDate(d.getUTCDate() + graceDays);
   return d.toISOString();
 }
@@ -54,7 +53,7 @@ export type SanctionStatus = 'blocked' | 'warned' | 'active';
  * Un avertissement dont le délai de grâce est expiré redevient « active ».
  * Fonction pure, testable.
  */
-export function sanctionStatus(opts: { is_active: number | boolean; rework_warned_at: string | null }, graceDays: number): SanctionStatus {
+export function sanctionStatus(opts: { is_active: number | boolean; rework_warned_at: Date | null }, graceDays: number): SanctionStatus {
   if (!opts.is_active) return 'blocked';
   if (!opts.rework_warned_at) return 'active';
   const expires = graceExpiresAt(opts.rework_warned_at, graceDays);
@@ -66,7 +65,7 @@ export async function applyReworkSanction(userId: number): Promise<ReworkSanctio
   const blockThreshold = Number(await getSetting('rework_refusal_block_threshold') ?? 0);
   if (blockThreshold <= 0) return { warned: false, blocked: false };
 
-  const refusalCount = await db.select({ count: db.$count() }).from(reworkRefusals).where(eq(reworkRefusals.user_id, userId));
+  const refusalCount = await db.select({ count: sql<number>`COUNT(*)` }).from(reworkRefusals).where(eq(reworkRefusals.user_id, userId));
   if (Number(refusalCount[0]?.count) < blockThreshold) return { warned: false, blocked: false };
 
   const user = await db.select({
@@ -160,7 +159,7 @@ async function doBlock(userId: number, siteName: string, userName: string, userE
       rework_warned_at: null,
       rework_grace_count: 0,
     })
-    .where(and(eq(users.id, userId), eq(users.role, 'admin').not()));
+    .where(and(eq(users.id, userId), not(eq(users.role, 'admin'))));
   if ((result.rowCount ?? 0) <= 0) return false;
   // C2 sécurité : invalider toutes les sessions du compte automatiquement bloqué.
   invalidateUserSessions(userId);

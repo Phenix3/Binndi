@@ -9,14 +9,14 @@ import { mergeProfileFromDocument } from '../services/profile.js';
 import { runAgentPipeline, extractTitle, type GenerationContext } from '../services/generator.js';
 import { runRework, ReworkRefusedError, REWORK_MIN_INSTRUCTION, REWORK_MAX_INSTRUCTION } from '../services/rework.js';
 import { applyReworkSanction } from '../services/sanctions.js';
-import { applyDocumentConformity, resolveFormatVariant } from '../services/conformity.js';
+import { applyDocumentConformity, resolveFormatVariant, storedConformityDetail } from '../services/conformity.js';
 import { recordVersion, listVersions, restoreVersion, deliverDocument, archiveDocument, daysUntilExpiry } from '../services/lifecycle.js';
 import { createDelivery, latestDelivery, recordFeedback, FeedbackError } from '../services/acceptance.js';
 import { REJECTION_REASONS } from '../types.js';
 import { toMarkdown, toHtml, toDocxBuffer, toPdfBuffer } from '../services/export.js';
 import { normalizeTemplateConfig } from '../services/templateConfig.js';
 import { logAudit, extractIp } from '../services/audit.js';
-import { documents, documentTypes, users } from '../schema.js';
+import { documents, documentTypes, users, reworkRefusals } from '../schema.js';
 import { eq, desc, and } from 'drizzle-orm';
 
 const router = Router();
@@ -30,7 +30,7 @@ async function getDocType(id: number): Promise<DocumentType | null> {
     countries: typeof row[0].countries === 'string' ? JSON.parse(row[0].countries) : row[0].countries,
     fields: typeof row[0].fields === 'string' ? JSON.parse(row[0].fields) : row[0].fields,
     template_config: normalizeTemplateConfig(typeof row[0].template_config === 'string' ? JSON.parse(row[0].template_config ?? '{}') : row[0].template_config ?? {}, row[0].template),
-  };
+  } as unknown as DocumentType;
 }
 
 async function loadDoc(docId: number, userId: number): Promise<any> {
@@ -94,8 +94,8 @@ router.post('/', requireAuth, async (req: Request, res: Response) => {
     status: 'draft',
     language,
     version: 0,
-  });
-  const docId = Number(insertResult.insertId || 0);
+  }).returning({ id: documents.id });
+  const docId = insertResult[0].id;
 
   await mergeProfileFromDocument(userId, docType, data as Record<string, unknown>);
 
