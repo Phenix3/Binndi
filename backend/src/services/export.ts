@@ -228,7 +228,7 @@ export async function toPdfBuffer(
   user: { name: string },
   site: { site_name: string }
 ): Promise<Buffer> {
-  const siteName = site.site_name || 'AfroDocs';
+  const siteName = site.site_name || 'Binndi';
   const typeName = docType?.name || 'Document';
   const isEn = doc.language === 'en';
   const generatedLabel = isEn ? 'Generated with' : 'Généré via';

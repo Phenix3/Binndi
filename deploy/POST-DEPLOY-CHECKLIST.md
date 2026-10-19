@@ -1,4 +1,4 @@
-# AfroDocs — Checklist post-déploiement
+# Binndi — Checklist post-déploiement
 
 Exécuter **15 minutes** après le premier déploiement. Cocher chaque item.
 
@@ -9,8 +9,8 @@ Exécuter **15 minutes** après le premier déploiement. Cocher chaque item.
 - [ ] `systemctl status afrodocs-api` → **active (running)**
 - [ ] `curl http://127.0.0.1:3001/api/health` → `{"ok":true,...}`
 - [ ] `journalctl -u afrodocs-api --since "10 min ago"` → pas d'erreurs
-- [ ] DNS résolu : `dig afrodocs.africa` → IP du serveur
-- [ ] HTTPS valide : `curl -I https://afrodocs.africa` → `200 OK`
+- [ ] DNS résolu : `dig binndi.com` → IP du serveur
+- [ ] HTTPS valide : `curl -I https://binndi.com` → `200 OK`
 
 ## ✅ Sécurité
 
@@ -24,7 +24,7 @@ Exécuter **15 minutes** après le premier déploiement. Cocher chaque item.
 
 ## ✅ Authentification
 
-- [ ] Login admin : https://afrodocs.africa → page de connexion
+- [ ] Login admin : https://binndi.com → page de connexion
 - [ ] Register d'un utilisateur de test → redirection vers le dashboard
 - [ ] Logout → reconnexion nécessaire
 - [ ] Cookie `afrodocs_access` présent (HttpOnly, 15 min)
@@ -50,7 +50,7 @@ Exécuter **15 minutes** après le premier déploiement. Cocher chaque item.
 
 - [ ] Clés API K-PAY configurées (sandbox d'abord)
 - [ ] Mode sandbox activé
-- [ ] Webhook URL enregistrée : `https://afrodocs.africa/api/payments/webhook/kpay`
+- [ ] Webhook URL enregistrée : `https://binndi.com/api/payments/webhook/kpay`
 
 ## ✅ Sauvegardes
 
@@ -65,7 +65,7 @@ Exécuter **15 minutes** après le premier déploiement. Cocher chaque item.
 
 ## ✅ Smoke test complet
 
-1. Aller sur https://afrodocs.africa
+1. Aller sur https://binndi.com
 2. Créer un compte
 3. Générer un document (type lettre, pays Cameroun)
 4. Modifier le document (rework)

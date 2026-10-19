@@ -202,7 +202,7 @@ check('sanctionStatus distingue bloqué / averti / actif', () => {
 
 check('e-mail admin « Averti » : contenu et destinataire', () => {
   const mail = buildAdminUserWarnedMail({
-    siteName: 'AfroDocs',
+    siteName: 'Binndi',
     userName: 'Jean Test',
     userEmail: 'jean@test.com',
     refusals: 5,
@@ -217,7 +217,7 @@ check('e-mail admin « Averti » : contenu et destinataire', () => {
 
 check('e-mail admin « délai de grâce expirant » : date et jours restants', () => {
   const mail = buildAdminGraceExpiryMail({
-    siteName: 'AfroDocs',
+    siteName: 'Binndi',
     userName: 'Jean Test',
     userEmail: 'jean@test.com',
     graceExpiresAt: '2026-08-22T10:00:00.000Z',
@@ -230,7 +230,7 @@ check('e-mail admin « délai de grâce expirant » : date et jours restants', (
 
 check('e-mail admin « Averti » : singularité (1 refus restant)', () => {
   const mail = buildAdminUserWarnedMail({
-    siteName: 'AfroDocs',
+    siteName: 'Binndi',
     userName: 'Jean Test',
     userEmail: 'jean@test.com',
     refusals: 5,

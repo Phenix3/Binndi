@@ -111,9 +111,9 @@ async function bootstrap(): Promise<void> {
   app.get('/api/health', async (_req, res) => {
     try {
       const result = await db.select({ count: sql`count(*)` }).from(users);
-      res.json({ ok: true, name: 'AfroDocs API', users: Number(result[0]?.count ?? 0), time: new Date().toISOString() });
+      res.json({ ok: true, name: 'Binndi API', users: Number(result[0]?.count ?? 0), time: new Date().toISOString() });
     } catch {
-      res.json({ ok: true, name: 'AfroDocs API', users: 0, time: new Date().toISOString() });
+      res.json({ ok: true, name: 'Binndi API', users: 0, time: new Date().toISOString() });
     }
   });
 
@@ -141,7 +141,7 @@ async function bootstrap(): Promise<void> {
   });
 
   app.listen(config.port, config.host, () => {
-    log.info({ host: config.host, port: config.port, env: config.nodeEnv }, 'AfroDocs API en écoute.');
+    log.info({ host: config.host, port: config.port, env: config.nodeEnv }, 'Binndi API en écoute.');
   });
 
   // Arrêt propre

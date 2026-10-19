@@ -297,7 +297,7 @@ export async function sweepAcceptanceReminders(daysOverride?: number, sender?: (
   const days = daysOverride ?? Math.max(0, Number(await getSetting('acceptance_reminder_days') ?? 7));
   const pending = await pendingAcceptanceReminders(days);
   if (pending.length === 0) return 0;
-  const siteName = await getSetting('site_name') ?? 'AfroDocs';
+  const siteName = await getSetting('site_name') ?? 'Binndi';
   let sent = 0;
   for (const p of pending) {
     const mail = buildAcceptanceReminderMail({

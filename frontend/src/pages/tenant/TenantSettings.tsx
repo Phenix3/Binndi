@@ -86,7 +86,7 @@ export default function TenantSettings() {
                   label: t('tenant.settings.webhookUrl'),
                   type: 'text',
                   required: false,
-                  placeholder: 'https://api.mon-tenant.com/webhooks/afrodocs',
+                  placeholder: 'https://api.mon-tenant.com/webhooks/binndi',
                 }}
                 value={webhookUrl}
                 onChange={(v) => setWebhookUrl(v)}

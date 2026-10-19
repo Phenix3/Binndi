@@ -103,7 +103,7 @@ export async function seed(): Promise<void> {
   const settingsCount = await db.select({ count: sql`count(*)` }).from(settings);
   if (Number(settingsCount[0]?.count) === 0) {
     await db.insert(settings).values([
-      { key: 'site_name', value: 'AfroDocs' },
+      { key: 'site_name', value: 'Binndi' },
       { key: 'site_tagline', value: 'Vos documents administratifs rédigés par IA, adaptés aux réalités africaines.' },
       { key: 'currency', value: 'XOF' },
       { key: 'registration_bonus_credits', value: '10' },

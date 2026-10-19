@@ -18,9 +18,9 @@ export const config = {
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
   databaseUrl: process.env.DATABASE_URL || 'postgresql://afrodocs:afrodocs@localhost:5432/afrodocs',
   frontendOrigin: process.env.FRONTEND_ORIGIN || '*',
-  defaultAdminEmail: process.env.ADMIN_EMAIL || 'admin@afrodocs.africa',
+  defaultAdminEmail: process.env.ADMIN_EMAIL || 'admin@binndi.com',
   defaultAdminPassword: process.env.ADMIN_PASSWORD || 'Admin@2026!',
-  defaultAdminName: process.env.ADMIN_NAME || 'Administrateur AfroDocs',
+  defaultAdminName: process.env.ADMIN_NAME || 'Administrateur Binndi',
 };
 
 // Valeurs de développement — interdites telles quelles en production.

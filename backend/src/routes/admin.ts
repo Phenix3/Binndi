@@ -704,7 +704,7 @@ router.post('/settings/test-email', async (req: Request, res: Response) => {
   if (!await isMailConfigured()) {
     return res.status(400).json({ error: 'E-mails désactivés ou SMTP non configuré (hôte et expéditeur requis).' });
   }
-  const siteName = (await getSetting('site_name')) ?? 'AfroDocs';
+  const siteName = (await getSetting('site_name')) ?? 'Binndi';
   try {
     const r = await sendMail({
       to: user[0].email,

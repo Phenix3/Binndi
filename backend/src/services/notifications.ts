@@ -133,7 +133,7 @@ export async function sweepGraceExpirations(): Promise<number> {
 
   const rows = await db.select({ id: users.id, name: users.name, email: users.email, rework_warned_at: users.rework_warned_at }).from(users).where(and(not(eq(users.role, 'admin')), eq(users.is_active, true), isNotNull(users.rework_warned_at)));
 
-  const siteName = await getSetting('site_name') ?? 'AfroDocs';
+  const siteName = await getSetting('site_name') ?? 'Binndi';
   const now = Date.now();
   let created = 0;
 

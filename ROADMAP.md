@@ -1,4 +1,4 @@
-# ROADMAP — AfroDocs
+# ROADMAP — Binndi
 
 Généré lors de la revue CEO (`/plan-ceo-review`, août 2026). Ce document est la base de planification de la suite : il capture l'état actuel, le paysage, le challenge de prémisse, le dream state et les trois approches stratégiques proposées. La direction n'est **pas encore tranchée** — les approches A, B et C sont présentées avec leur recommandation, en attente de décision.
 

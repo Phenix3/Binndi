@@ -80,7 +80,7 @@ export async function applyReworkSanction(userId: number): Promise<ReworkSanctio
   if (!user[0] || user[0].role === 'admin' || !user[0].is_active) return { warned: false, blocked: false };
   const u = user[0];
 
-  const siteName = await getSetting('site_name') ?? 'AfroDocs';
+  const siteName = await getSetting('site_name') ?? 'Binndi';
   const grace = Math.max(0, Number(await getSetting('rework_refusal_grace_refusals') ?? 2));
   const graceDays = Math.max(0, Number(await getSetting('rework_refusal_grace_days') ?? 7));
 

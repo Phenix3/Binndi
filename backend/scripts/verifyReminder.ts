@@ -32,7 +32,7 @@ console.log('=== Builder d’e-mail pur ===');
 const mail = buildAcceptanceReminderMail({
   userName: 'Awa',
   userEmail: 'awa@exemple.com',
-  siteName: 'AfroDocs',
+  siteName: 'Binndi',
   docTitle: 'Attestation <b> de résidence',
   typeName: 'Attestation',
   days: 7,
@@ -43,7 +43,7 @@ check(mail.text.includes('Awa'), 'corps texte contient le prénom');
 check(mail.text.includes('Attestation') && mail.text.includes('7 jours'), 'corps texte contient le titre et le délai');
 check(mail.text.includes('(Attestation)'), 'le type apparaît dans le corps');
 check(!mail.html.includes('<b>') && mail.html.includes('&lt;b&gt;'), 'HTML : titre échappé (pas de HTML brut)');
-const mail1 = buildAcceptanceReminderMail({ userName: 'Awa', userEmail: 'a@x.com', siteName: 'AfroDocs', docTitle: 'T', days: 1 });
+const mail1 = buildAcceptanceReminderMail({ userName: 'Awa', userEmail: 'a@x.com', siteName: 'Binndi', docTitle: 'T', days: 1 });
 check(mail1.text.includes('1 jour'), 'singulier « 1 jour »');
 
 console.log('=== Fixtures ===');

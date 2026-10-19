@@ -1,8 +1,8 @@
-# AfroDocs — Configuration Caddy (alternative à Nginx)
+# Binndi — Configuration Caddy (alternative à Nginx)
 # Avantage : TLS automatique via Let's Encrypt, config beaucoup plus simple.
 # Usage : caddy start --config /etc/caddy/Caddyfile
 
-afrodocs.africa {
+binndi.com {
     # --- Frontend SPA ---
     root * /opt/afrodocs/frontend/dist
 

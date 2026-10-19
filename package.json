@@ -2,7 +2,7 @@
   "name": "kibera-docs",
   "version": "1.0.0",
   "private": true,
-  "description": "AfroDocs — Générateur de documents administratifs par IA pour l'Afrique",
+  "description": "Binndi — Générateur de documents administratifs par IA pour l'Afrique",
   "scripts": {
     "install:all": "npm --prefix backend install && npm --prefix frontend install",
     "dev": "concurrently -n api,web -c green,cyan \"npm --prefix backend run dev\" \"npm --prefix frontend run dev\"",

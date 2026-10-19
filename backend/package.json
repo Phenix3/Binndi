@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Backend API — AfroDocs",
+  "description": "Backend API — Binndi",
   "main": "dist/index.js",
   "scripts": {
     "dev": "tsx watch src/index.ts",

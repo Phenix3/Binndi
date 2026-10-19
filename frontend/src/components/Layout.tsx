@@ -212,7 +212,7 @@ export function Footer() {
       </div>
       <div className="border-t border-white/5 py-5">
         <div className="container-app flex flex-col items-center justify-between gap-2 text-xs text-sand-200/40 sm:flex-row">
-          <span>© {new Date().getFullYear()} AfroDocs — {publicConfig?.site_name ?? 'AfroDocs'}</span>
+          <span>© {new Date().getFullYear()} {publicConfig?.site_name ?? 'Binndi'}</span>
           <span>{t('footer.madeForAfrica')}</span>
         </div>
       </div>

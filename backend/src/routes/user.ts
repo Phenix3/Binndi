@@ -63,7 +63,7 @@ router.get('/export', requireAuth, async (req: Request, res: Response) => {
   };
 
   res.setHeader('Content-Type', 'application/json');
-  res.setHeader('Content-Disposition', `attachment; filename="afrodocs-export-${userId}-${Date.now()}.json"`);
+  res.setHeader('Content-Disposition', `attachment; filename="binndi-export-${userId}-${Date.now()}.json"`);
   res.json(exportData);
 });
 

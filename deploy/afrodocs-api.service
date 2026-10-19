@@ -1,5 +1,5 @@
 [Unit]
-Description=AfroDocs API — générateur de documents administratifs par IA
+Description=Binndi API — générateur de documents administratifs par IA
 After=network.target
 Documentation=file:///opt/afrodocs/ROADMAP.md
 

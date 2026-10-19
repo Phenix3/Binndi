@@ -1,5 +1,5 @@
 #!/bin/bash
-# AfroDocs — Script de backup SQLite (nightly cron)
+# Binndi — Script de backup SQLite (nightly cron)
 #
 # Installation :
 #   chmod +x /opt/afrodocs/deploy/backup.sh

@@ -426,7 +426,7 @@ router.get('/:id/export', requireAuth, async (req: Request, res: Response) => {
   const docType = await getDocType(doc.document_type_id);
   const userRow = await db.select({ id: users.id, name: users.name, email: users.email, role: users.role, credits: users.credits }).from(users).where(eq(users.id, userId)).limit(1);
   const user = userRow[0];
-  const siteName = await getSetting('site_name') ?? 'AfroDocs';
+  const siteName = await getSetting('site_name') ?? 'Binndi';
 
   const basename = slugify(doc.name || doc.title || docType?.name || 'document');
   const date = new Date().toISOString().slice(0, 10);
@@ -456,7 +456,7 @@ router.get('/:id/export', requireAuth, async (req: Request, res: Response) => {
 
 function getSiteName(): string {
   // Sync fallback
-  return 'AfroDocs';
+  return 'Binndi';
 }
 
 function fallbackDocType(): DocumentType {

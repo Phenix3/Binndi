@@ -172,7 +172,7 @@ router.patch('/:id', async (req: Request, res: Response) => {
     sendAccountBlockedEmail({
       userName: user[0].name,
       userEmail: user[0].email,
-      siteName: await getSetting('site_name') ?? 'AfroDocs',
+      siteName: await getSetting('site_name') ?? 'Binndi',
       blockedBy: 'manual',
       ...(reason ? { reason } : {}),
     }).catch((mailErr) => {
@@ -186,7 +186,7 @@ router.patch('/:id', async (req: Request, res: Response) => {
     sendAccountReactivatedEmail({
       userName: user[0].name,
       userEmail: user[0].email,
-      siteName: await getSetting('site_name') ?? 'AfroDocs',
+      siteName: await getSetting('site_name') ?? 'Binndi',
     }).catch((mailErr) => {
       log.error({ err: mailErr }, 'Échec de l\'envoi de l\'e-mail de réactivation.');
     });

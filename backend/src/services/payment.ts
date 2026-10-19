@@ -311,12 +311,12 @@ export async function initiatePayment(
     // Call K-PAY API
     const result = await callKpayApi('pay', {
       msisdn: req.phoneNumber.replace(/\s/g, ''),
-      email: req.email || `user${req.userId}@afrodocs.africa`,
+      email: req.email || `user${req.userId}@binndi.com`,
       details: `Achat pack ${p.name} (${p.credits} crédits)`,
       refid: refId,
       amount: Math.round(p.price), // K-PAY expects integer
       currency,
-      cname: req.customerName || 'Utilisateur AfroDocs',
+      cname: req.customerName || 'Utilisateur Binndi',
       cnumber: String(req.userId),
       pmethod,
       retailerid: settings.retailerId,

@@ -152,7 +152,7 @@ async function main() {
     process.exit(1);
   }
   const user = { name: 'Testeur' };
-  const site = { site_name: 'AfroDocs' };
+  const site = { site_name: 'Binndi' };
 
   let total = 0;
   let failed = 0;

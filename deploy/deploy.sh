@@ -1,5 +1,5 @@
 #!/bin/bash
-# AfroDocs — Script d'installation sur un VPS neuf
+# Binndi — Script d'installation sur un VPS neuf
 #
 # Usage :
 #   curl -sL https://raw.githubusercontent.com/.../deploy/deploy.sh | bash
@@ -70,7 +70,7 @@ if [ ! -f "$ENV_FILE" ]; then
     JWT_SECRET=$(openssl rand -hex 32)
     ADMIN_PASSWORD=$(openssl rand -base64 16)
     cat > "$ENV_FILE" <<ENVEOF
-# AfroDocs — Configuration production
+# Binndi — Configuration production
 # Généré le $(date -Iseconds)
 
 NODE_ENV=production
@@ -82,11 +82,11 @@ JWT_SECRET=$JWT_SECRET
 JWT_EXPIRES_IN=7d
 
 # Remplacer par le domaine réel :
-FRONTEND_ORIGIN=https://afrodocs.africa
+FRONTEND_ORIGIN=https://binndi.com
 
-ADMIN_EMAIL=admin@afrodocs.africa
+ADMIN_EMAIL=admin@binndi.com
 ADMIN_PASSWORD=$ADMIN_PASSWORD
-ADMIN_NAME=Administrateur AfroDocs
+ADMIN_NAME=Administrateur Binndi
 
 # Clé de chiffrement des données sensibles (clés API, SMTP, K-PAY)
 # Génération : openssl rand -hex 32
@@ -150,7 +150,7 @@ fi
 # --- Résumé ---
 echo ""
 log "============================================"
-log "  AfroDocs déployé avec succès !"
+log "  Binndi déployé avec succès !"
 log "============================================"
 log ""
 log "Backend  : http://127.0.0.1:3001"

@@ -137,7 +137,7 @@
     },
     "finalCta": {
       "title": "Prêt à rédiger vos documents administratifs ?",
-      "subtitle": "Rejoignez AfroDocs et gagnez des heures sur vos démarches administratives.",
+      "subtitle": "Rejoignez Binndi et gagnez des heures sur vos démarches administratives.",
       "newDoc": "Nouveau document",
       "createAccount": "Créer un compte gratuit",
       "login": "Se connecter"
@@ -162,7 +162,7 @@
   },
   "register": {
     "title": "Créer un compte",
-    "subtitle": "Rejoignez AfroDocs et générez vos premiers documents.",
+    "subtitle": "Rejoignez Binndi et générez vos premiers documents.",
     "bonus": "{{count}} crédits offerts à l'inscription",
     "fullName": "Nom complet",
     "namePlaceholder": "Ex. Aminata Diallo",
@@ -548,7 +548,7 @@
     },
     "overview": {
       "title": "Vue d'ensemble",
-      "subtitle": "Suivi global de la plateforme AfroDocs.",
+      "subtitle": "Suivi global de la plateforme Binndi.",
       "users": "Utilisateurs",
       "documents": "Documents",
       "creditsCirculating": "Crédits en circulation",
@@ -922,7 +922,7 @@
     },
     "login": {
       "title": "Connexion tenant",
-      "subtitle": "Accédez à votre portail institutionnel AfroDocs.",
+      "subtitle": "Accédez à votre portail institutionnel Binndi.",
       "email": "E-mail",
       "password": "Mot de passe",
       "tenantSlug": "Slug du tenant",
@@ -1055,7 +1055,7 @@
       "saved": "Paramètres enregistrés.",
       "saveError": "Échec de l'enregistrement.",
       "webhook": "Webhooks sortants",
-      "webhookDesc": "Recevez des notifications quand AfroDocs génère, délivre ou refuse un document pour votre institution.",
+      "webhookDesc": "Recevez des notifications quand Binndi génère, délivre ou refuse un document pour votre institution.",
       "webhookUrl": "URL du webhook",
       "webhookSecret": "Secret de signature",
       "webhookSecretPlaceholder": "Laisser vide pour conserver",

@@ -8,7 +8,7 @@ import { eq, desc, asc } from 'drizzle-orm';
 const SENSITIVE_KEYS = ['smtp_pass', 'kpay_password', 'kpay_webhook_secret'];
 
 const DEFAULTS: Record<string, string> = {
-  site_name: 'AfroDocs',
+  site_name: 'Binndi',
   site_tagline: 'Vos documents administratifs rédigés par IA, adaptés aux réalités africaines.',
   currency: 'XOF',
   registration_bonus_credits: '10',

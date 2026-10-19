@@ -1,4 +1,4 @@
-// AfroDocs Service Worker — PWA cache strategy
+// Binndi Service Worker — PWA cache strategy
 // Cache-first pour les assets statiques (Vite hash-changés automatiquement).
 // Network-first pour les appels API (jamais mis en cache).
 
