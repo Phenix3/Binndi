@@ -26,6 +26,13 @@ import { globalLimiter, authLimiter, registerLimiter, adminLimiter } from './mid
 
 const log = logger.child({ module: 'startup' });
 
+// Filet de sécurité : une promesse rejetée hors requête (tâche de fond, appel
+// non awaité) est journalisée au lieu d'arrêter le processus. Les erreurs des
+// handlers async sont, elles, transmises au middleware d'erreur par Express 5.
+process.on('unhandledRejection', (reason) => {
+  log.error({ err: reason }, 'Promesse rejetée non gérée.');
+});
+
 async function bootstrap(): Promise<void> {
   // Validation de la configuration avant tout effet de bord
   assertSafeConfig();

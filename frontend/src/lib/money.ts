@@ -1,8 +1,8 @@
 import type { Currency } from './types';
 
-export function formatMoney(amount: number, currency?: Currency | null): string {
+export function formatMoney(amount: number | null | undefined, currency?: Currency | null): string {
   const decimals = currency?.decimal_digits ?? 2;
-  const formatted = amount.toLocaleString('fr-FR', {
+  const formatted = (Number(amount) || 0).toLocaleString('fr-FR', {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
   });

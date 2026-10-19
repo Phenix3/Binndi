@@ -145,8 +145,8 @@ function toGroup(row: CountRow): AcceptanceGroup {
 export async function acceptanceStats(): Promise<AcceptanceStats> {
   const overall = await db.select({
     total: sql<number>`COUNT(*)`.mapWith(Number),
-    answered: sql<number>`SUM(CASE WHEN accepted IS NOT NULL THEN 1 ELSE 0 END)`.mapWith(Number),
-    accepted: sql<number>`SUM(CASE WHEN accepted = 1 THEN 1 ELSE 0 END)`.mapWith(Number),
+    answered: sql<number>`COALESCE(SUM(CASE WHEN accepted IS NOT NULL THEN 1 ELSE 0 END), 0)`.mapWith(Number),
+    accepted: sql<number>`COALESCE(SUM(CASE WHEN accepted = true THEN 1 ELSE 0 END), 0)`.mapWith(Number),
   }).from(deliveries);
 
   const total = overall[0]?.total ?? 0;
@@ -154,15 +154,15 @@ export async function acceptanceStats(): Promise<AcceptanceStats> {
   const accepted = overall[0]?.accepted ?? 0;
 
   const byTypeRows = await db.select({
-    label: documents.name,
+    label: documentTypes.name,
     total: sql<number>`COUNT(*)`.mapWith(Number),
-    answered: sql<number>`SUM(CASE WHEN deliveries.accepted IS NOT NULL THEN 1 ELSE 0 END)`.mapWith(Number),
-    accepted: sql<number>`SUM(CASE WHEN deliveries.accepted = 1 THEN 1 ELSE 0 END)`.mapWith(Number),
+    answered: sql<number>`COALESCE(SUM(CASE WHEN deliveries.accepted IS NOT NULL THEN 1 ELSE 0 END), 0)`.mapWith(Number),
+    accepted: sql<number>`COALESCE(SUM(CASE WHEN deliveries.accepted = true THEN 1 ELSE 0 END), 0)`.mapWith(Number),
   })
     .from(deliveries)
     .innerJoin(documents, eq(deliveries.document_id, documents.id))
     .innerJoin(documentTypes, eq(documents.document_type_id, documentTypes.id))
-    .groupBy(documents.document_type_id)
+    .groupBy(documentTypes.id, documentTypes.name)
     .orderBy(desc(sql<number>`COUNT(*)`))
     .limit(15);
 
@@ -171,8 +171,8 @@ export async function acceptanceStats(): Promise<AcceptanceStats> {
   const byCountryRows = await db.select({
     label: sql<string>`COALESCE(${documents.country}, '—')`.mapWith(String),
     total: sql<number>`COUNT(*)`.mapWith(Number),
-    answered: sql<number>`SUM(CASE WHEN deliveries.accepted IS NOT NULL THEN 1 ELSE 0 END)`.mapWith(Number),
-    accepted: sql<number>`SUM(CASE WHEN deliveries.accepted = 1 THEN 1 ELSE 0 END)`.mapWith(Number),
+    answered: sql<number>`COALESCE(SUM(CASE WHEN deliveries.accepted IS NOT NULL THEN 1 ELSE 0 END), 0)`.mapWith(Number),
+    accepted: sql<number>`COALESCE(SUM(CASE WHEN deliveries.accepted = true THEN 1 ELSE 0 END), 0)`.mapWith(Number),
   })
     .from(deliveries)
     .innerJoin(documents, eq(deliveries.document_id, documents.id))
@@ -185,8 +185,8 @@ export async function acceptanceStats(): Promise<AcceptanceStats> {
   const byVariantRows = await db.select({
     vid: sql<number>`COALESCE(deliveries.format_variant_id, 0)`.mapWith(Number),
     total: sql<number>`COUNT(*)`.mapWith(Number),
-    answered: sql<number>`SUM(CASE WHEN deliveries.accepted IS NOT NULL THEN 1 ELSE 0 END)`.mapWith(Number),
-    accepted: sql<number>`SUM(CASE WHEN deliveries.accepted = 1 THEN 1 ELSE 0 END)`.mapWith(Number),
+    answered: sql<number>`COALESCE(SUM(CASE WHEN deliveries.accepted IS NOT NULL THEN 1 ELSE 0 END), 0)`.mapWith(Number),
+    accepted: sql<number>`COALESCE(SUM(CASE WHEN deliveries.accepted = true THEN 1 ELSE 0 END), 0)`.mapWith(Number),
   })
     .from(deliveries)
     .groupBy(deliveries.format_variant_id)

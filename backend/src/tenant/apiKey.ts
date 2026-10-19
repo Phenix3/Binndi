@@ -3,7 +3,7 @@ import bcrypt from 'bcryptjs';
 import { db } from '../db.js';
 import type { ApiKey } from '../types.js';
 import { apiKeys } from '../schema.js';
-import { eq } from 'drizzle-orm';
+import { eq, and, isNull, desc } from 'drizzle-orm';
 
 export interface CreatedApiKey {
   key: string;
@@ -50,7 +50,7 @@ export async function verifyApiKey(rawKey: string): Promise<ApiKey | null> {
   if (!rawKey || !rawKey.startsWith(KEY_PREFIX)) return null;
 
   const prefix = rawKey.slice(0, KEY_PREFIX.length + 8);
-  const candidates = await db.select().from(apiKeys).where(eq(apiKeys.key_prefix, prefix));
+  const candidates = await db.select().from(apiKeys).where(and(eq(apiKeys.key_prefix, prefix), isNull(apiKeys.revoked_at)));
 
   for (const candidate of candidates) {
     if (bcrypt.compareSync(rawKey, candidate.key_hash)) {
@@ -66,6 +66,6 @@ export async function revokeApiKey(id: number): Promise<void> {
 }
 
 export async function listApiKeys(tenantId: number): Promise<ApiKey[]> {
-  const rows = await db.select({ id: apiKeys.id, tenant_id: apiKeys.tenant_id, name: apiKeys.name, key_prefix: apiKeys.key_prefix, last_used_at: apiKeys.last_used_at, revoked_at: apiKeys.revoked_at, created_at: apiKeys.created_at }).from(apiKeys).where(eq(apiKeys.tenant_id, tenantId)).orderBy(apiKeys.created_at);
+  const rows = await db.select({ id: apiKeys.id, tenant_id: apiKeys.tenant_id, name: apiKeys.name, key_prefix: apiKeys.key_prefix, last_used_at: apiKeys.last_used_at, revoked_at: apiKeys.revoked_at, created_at: apiKeys.created_at }).from(apiKeys).where(eq(apiKeys.tenant_id, tenantId)).orderBy(desc(apiKeys.created_at));
   return rows as unknown as ApiKey[];
 }

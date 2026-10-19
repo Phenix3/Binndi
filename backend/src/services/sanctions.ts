@@ -162,7 +162,7 @@ async function doBlock(userId: number, siteName: string, userName: string, userE
     .where(and(eq(users.id, userId), not(eq(users.role, 'admin'))));
   if ((result.rowCount ?? 0) <= 0) return false;
   // C2 sécurité : invalider toutes les sessions du compte automatiquement bloqué.
-  invalidateUserSessions(userId);
+  await invalidateUserSessions(userId);
   sendAccountBlockedEmail({ userName, userEmail, siteName }).catch((mailErr) => {
     log.error({ err: mailErr }, 'Échec de l\'envoi de l\'e-mail de blocage.');
   });

@@ -97,7 +97,7 @@ router.get('/dashboard', requireAuth, async (req: Request, res: Response) => {
 
   const countRow = await db.select({
     total: sql<number>`COUNT(*)`.mapWith(Number),
-    generated: sql<number>`SUM(CASE WHEN status = 'generated' THEN 1 ELSE 0 END)`.mapWith(Number),
+    generated: sql<number>`COALESCE(SUM(CASE WHEN status = 'generated' THEN 1 ELSE 0 END), 0)`.mapWith(Number),
   }).from(documents).where(eq(documents.user_id, userId));
 
   const creditsSpent = await db.select({

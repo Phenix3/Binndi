@@ -41,8 +41,8 @@ function hashToken(token: string): string {
 export async function createRefreshToken(userId: number): Promise<string> {
   const token = crypto.randomBytes(40).toString('hex');
   const tokenHash = hashToken(token);
-  const expiresAt = new Date(Date.now() + REFRESH_EXPIRY_DAYS * 24 * 60 * 60 * 1000).toISOString();
-  await db.insert(refreshTokens).values({ user_id: userId, token_hash: tokenHash, expires_at: expiresAt as any });
+  const expiresAt = new Date(Date.now() + REFRESH_EXPIRY_DAYS * 24 * 60 * 60 * 1000);
+  await db.insert(refreshTokens).values({ user_id: userId, token_hash: tokenHash, expires_at: expiresAt });
   return token;
 }
 

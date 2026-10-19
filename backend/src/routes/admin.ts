@@ -16,8 +16,8 @@ import { listPaymentOrders, getPaymentStats, getKpaySettings, expirePendingPayme
 import { encrypt, decrypt } from '../services/crypto.js';
 import { logAudit, extractIp } from '../services/audit.js';
 import type { FieldConfig, Agent, Currency, InstitutionKind } from '../types.js';
-import { documentTypes, agents, providers, creditPackages, currencies, docFormatVariants, reworkRefusals, users, notifications, deliveries, documents, transactions, paymentOrders } from '../schema.js';
-import { eq, and, sql, desc, or, isNotNull, gte, isNull, type SQL } from 'drizzle-orm';
+import { documentTypes, agents, providers, creditPackages, currencies, docFormatVariants, reworkRefusals, users, notifications, deliveries, documents, transactions, paymentOrders, auditLogs } from '../schema.js';
+import { eq, and, sql, desc, or, isNotNull, gte, lte, ilike, isNull, type SQL } from 'drizzle-orm';
 
 const router = Router();
 router.use(requireAuth, requireAdmin);
@@ -280,7 +280,7 @@ router.get('/providers', async (_req: Request, res: Response) => {
     default_model: r.default_model, is_active: r.is_active, created_at: r.created_at,
     has_key: r.api_key !== '' && r.api_key !== null,
   }));
-  res.json({ providers, model_suggestions: { openai: listAvailableModels('openai'), anthropic: listAvailableModels('anthropic') } });
+  res.json({ providers: providersList, model_suggestions: { openai: listAvailableModels('openai'), anthropic: listAvailableModels('anthropic') } });
 });
 
 router.post('/providers', async (req: Request, res: Response) => {
@@ -658,8 +658,8 @@ router.get('/rework-refusals', async (_req: Request, res: Response) => {
     rework_warned_at: users.rework_warned_at,
     rework_grace_count: users.rework_grace_count,
     refusals: sql<number>`COUNT(*)`.mapWith(Number),
-    last_refusal_at: sql`MAX(r.created_at)`,
-  }).from(users).innerJoin(reworkRefusals as any, eq(users.id, reworkRefusals.user_id)).groupBy(users.id).orderBy(desc(sql`COUNT(*)`), users.id);
+    last_refusal_at: sql<Date>`MAX(${reworkRefusals.created_at})`,
+  }).from(users).innerJoin(reworkRefusals, eq(users.id, reworkRefusals.user_id)).groupBy(users.id).orderBy(desc(sql`COUNT(*)`), users.id);
   const byUserMapped = byUser.map((u) => {
     const status = sanctionStatus({ is_active: u.is_active, rework_warned_at: u.rework_warned_at }, graceDays);
     return {
@@ -734,11 +734,11 @@ router.get('/overview', async (_req: Request, res: Response) => {
   const conformityByType = await db.select({
     type_name: documentTypes.name,
     scored: sql<number>`COUNT(*)`.mapWith(Number),
-    passed: sql<number>`SUM(CASE WHEN d.conformity_score >= 80 THEN 1 ELSE 0 END)`.mapWith(Number),
-  }).from(documents).innerJoin(documentTypes, eq(documentTypes.id, documents.document_type_id)).where(and(eq(documents.status, 'generated'), isNotNull(documents.conformity_score))).groupBy(documents.document_type_id).orderBy(desc(sql`COUNT(*)`)).limit(10);
+    passed: sql<number>`COALESCE(SUM(CASE WHEN ${documents.conformity_score} >= 80 THEN 1 ELSE 0 END), 0)`.mapWith(Number),
+  }).from(documents).innerJoin(documentTypes, eq(documentTypes.id, documents.document_type_id)).where(and(eq(documents.status, 'generated'), isNotNull(documents.conformity_score))).groupBy(documentTypes.id, documentTypes.name).orderBy(desc(sql`COUNT(*)`)).limit(10);
   const passRate = await db.select({
     scored: sql<number>`COUNT(*)`.mapWith(Number),
-    passed: sql<number>`SUM(CASE WHEN conformity_score >= 80 THEN 1 ELSE 0 END)`.mapWith(Number),
+    passed: sql<number>`COALESCE(SUM(CASE WHEN conformity_score >= 80 THEN 1 ELSE 0 END), 0)`.mapWith(Number),
   }).from(documents).where(and(eq(documents.status, 'generated'), isNotNull(documents.conformity_score)));
   const recentDocs = await db.select({
     id: documents.id,
@@ -759,8 +759,8 @@ router.get('/overview', async (_req: Request, res: Response) => {
   }).from(transactions).innerJoin(users, eq(users.id, transactions.user_id)).orderBy(desc(transactions.id)).limit(10);
   // Boucle d'acceptation (B4) : taux global = acceptés / verdicts renseignés.
   const acc = await db.select({
-    answered: sql<number>`SUM(CASE WHEN accepted IS NOT NULL THEN 1 ELSE 0 END)`.mapWith(Number),
-    accepted: sql<number>`SUM(CASE WHEN accepted = 1 THEN 1 ELSE 0 END)`.mapWith(Number),
+    answered: sql<number>`COALESCE(SUM(CASE WHEN accepted IS NOT NULL THEN 1 ELSE 0 END), 0)`.mapWith(Number),
+    accepted: sql<number>`COALESCE(SUM(CASE WHEN accepted = true THEN 1 ELSE 0 END), 0)`.mapWith(Number),
   }).from(deliveries);
   const accAnswered = Number(acc[0]?.answered ?? 0);
   const accAccepted = Number(acc[0]?.accepted ?? 0);
@@ -768,9 +768,9 @@ router.get('/overview', async (_req: Request, res: Response) => {
   const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
   const paymentStats30d = await db.select({
     total: sql<number>`COUNT(*)`.mapWith(Number),
-    successful: sql<number>`SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END)`.mapWith(Number),
-    pending: sql<number>`SUM(CASE WHEN status IN ('pending', 'processing') THEN 1 ELSE 0 END)`.mapWith(Number),
-    collected: sql<number>`SUM(CASE WHEN status = 'succeeded' THEN amount ELSE 0 END)`.mapWith(Number),
+    successful: sql<number>`COALESCE(SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END), 0)`.mapWith(Number),
+    pending: sql<number>`COALESCE(SUM(CASE WHEN status IN ('pending', 'processing') THEN 1 ELSE 0 END), 0)`.mapWith(Number),
+    collected: sql<number>`COALESCE(SUM(CASE WHEN status = 'succeeded' THEN amount ELSE 0 END), 0)`.mapWith(Number),
   }).from(paymentOrders).where(gte(paymentOrders.created_at, thirtyDaysAgo));
   const pTotal = paymentStats30d[0].total;
   const pSuccessful = paymentStats30d[0].successful;
@@ -788,6 +788,7 @@ router.get('/overview', async (_req: Request, res: Response) => {
     recent_documents: recentDocs,
     recent_transactions: recentTx,
     format_coverage: { variants: variantsActive[0]?.count ?? 0, countries_covered: coveredCountries.length },
+    conformity_by_type: conformityByType,
     conformity_pass_rate: {
       scored: passRate[0].scored,
       passed: Number(passRate[0].passed),
@@ -800,6 +801,123 @@ router.get('/overview', async (_req: Request, res: Response) => {
     },
     payments,
   });
+});
+
+// ---------- Boucle d'acceptation (B4) ----------
+router.get('/deliveries', async (_req: Request, res: Response) => {
+  const stats = await acceptanceStats();
+  res.json({ stats, recent: await recentRejections(15) });
+});
+
+// ---------- Enrichissement des variants (B4 phase 2) ----------
+const enrichmentApplySchema = z.object({
+  variant_id: z.number().int().positive(),
+  kind: z.enum(['mention', 'attachment', 'recipient', 'closing']),
+  value: z.string().min(1).max(1000),
+});
+
+router.get('/enrichment', async (_req: Request, res: Response) => {
+  res.json({ groups: await rejectionInsights() });
+});
+
+router.post('/enrichment/apply', async (req: Request, res: Response) => {
+  const parsed = enrichmentApplySchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Données invalides' });
+  const { userId } = req as Request & { userId: number };
+  const { variant_id, kind, value } = parsed.data;
+  try {
+    const { variant, suggestion } = await applyVariantSuggestion(variant_id, kind, value, userId);
+    res.json({ format_variant: variant, suggestion });
+  } catch (err) {
+    if (err instanceof EnrichmentError) return res.status(err.status).json({ error: err.message });
+    throw err;
+  }
+});
+
+// ---------- Paiements K-PAY ----------
+router.get('/payments', async (req: Request, res: Response) => {
+  const status = req.query.status as string | undefined;
+  const userId = req.query.user_id ? parseInt(req.query.user_id as string, 10) : undefined;
+  const from = req.query.from as string | undefined;
+  const to = req.query.to as string | undefined;
+  const limit = parseInt(req.query.limit as string) || 50;
+  const offset = parseInt(req.query.offset as string) || 0;
+  const { orders, total } = await listPaymentOrders({ status, userId, from, to, limit, offset });
+  res.json({ orders, total, limit, offset });
+});
+
+router.get('/payments/stats', async (_req: Request, res: Response) => {
+  res.json(await getPaymentStats());
+});
+
+router.get('/payments/kpay-settings', async (_req: Request, res: Response) => {
+  const settings = await getKpaySettings();
+  res.json({
+    enabled: settings.enabled,
+    mode: settings.mode,
+    defaultProvider: settings.defaultProvider,
+    hasApiKey: !!settings.apiKey,
+    hasUsername: !!settings.username,
+    hasPassword: !!settings.password,
+    hasRetailerId: !!settings.retailerId,
+    hasWebhookSecret: !!settings.webhookSecret,
+  });
+});
+
+router.post('/payments/expire', async (_req: Request, res: Response) => {
+  const expired = await expirePendingPayments();
+  res.json({ expired });
+});
+
+// ---------- Journal d'audit ----------
+router.get('/audit-logs', async (req: Request, res: Response) => {
+  const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 200);
+  const offset = Math.max(Number(req.query.offset) || 0, 0);
+  const userId = req.query.user_id ? Number(req.query.user_id) : null;
+  const action = req.query.action ? String(req.query.action) : null;
+  const dateFrom = req.query.from ? String(req.query.from) : null;
+  const dateTo = req.query.to ? String(req.query.to) : null;
+  const search = req.query.q ? String(req.query.q) : null;
+
+  const conditions: SQL[] = [];
+  if (userId) conditions.push(eq(auditLogs.user_id, userId));
+  if (action) conditions.push(eq(auditLogs.action, action));
+  if (dateFrom) conditions.push(gte(auditLogs.created_at, new Date(dateFrom)));
+  if (dateTo) conditions.push(lte(auditLogs.created_at, new Date(`${dateTo}T23:59:59`)));
+  if (search) {
+    const pattern = `%${search}%`;
+    conditions.push(or(
+      ilike(auditLogs.action, pattern),
+      ilike(auditLogs.target_type, pattern),
+      ilike(sql`${auditLogs.details}::text`, pattern),
+      ilike(users.name, pattern),
+      ilike(users.email, pattern),
+    )!);
+  }
+  const where = conditions.length > 0 ? and(...conditions) : undefined;
+
+  const countRow = await db.select({ c: sql<number>`COUNT(*)`.mapWith(Number) })
+    .from(auditLogs).leftJoin(users, eq(auditLogs.user_id, users.id)).where(where);
+
+  const rows = await db.select({
+    id: auditLogs.id,
+    user_id: auditLogs.user_id,
+    action: auditLogs.action,
+    target_type: auditLogs.target_type,
+    target_id: auditLogs.target_id,
+    details: auditLogs.details,
+    ip_address: auditLogs.ip_address,
+    created_at: auditLogs.created_at,
+    user_name: users.name,
+    user_email: users.email,
+  }).from(auditLogs).leftJoin(users, eq(auditLogs.user_id, users.id)).where(where)
+    .orderBy(desc(auditLogs.id)).limit(limit).offset(offset);
+
+  // Actions distinctes pour le filtre déroulant
+  const actions = (await db.selectDistinct({ action: auditLogs.action }).from(auditLogs).orderBy(auditLogs.action))
+    .map((r) => r.action);
+
+  res.json({ logs: rows, total: countRow[0]?.c ?? 0, actions, limit, offset });
 });
 
 export default router;

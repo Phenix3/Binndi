@@ -7,6 +7,11 @@ import { eq, and, or, gte, lte, desc, sql, type SQL } from 'drizzle-orm';
 
 const log = createChildLogger('payment');
 
+/** Fusionne des clés dans la colonne jsonb `metadata` (équivalent PostgreSQL de json_set). */
+function mergeMetadata(patch: Record<string, unknown>): SQL {
+  return sql`${paymentOrders.metadata} || ${JSON.stringify(patch)}::jsonb`;
+}
+
 // ──────────────────────────────────────────────────────────────────
 // Types
 // ──────────────────────────────────────────────────────────────────
@@ -278,13 +283,8 @@ export async function initiatePayment(
 
   const p = pkg[0];
 
-  // Get user currency
-  const currencyRow = await db.select({ value: sql<string>`value` }).from(users).limit(1); // placeholder, currency is in settings
   // Currency comes from settings
-  const currencyRow2 = await db.select({ value: sql<string>`value` }).from(sql`settings`).limit(1); // placeholder
-  // Simpler: currency from settings table
-  const settingsRows = await db.select({ value: sql<string>`value` }).from(sql`settings`).where(eq(sql`key`, 'currency')).limit(1);
-  const currency = settingsRows[0]?.value || 'XOF';
+  const currency = (await getSetting('currency')) || 'XOF';
 
   // Generate unique reference
   const refId = generateRefId(req.userId);
@@ -343,7 +343,7 @@ export async function initiatePayment(
     } else {
       // K-PAY returned an error
       await db.update(paymentOrders)
-        .set({ status: 'failed', metadata: sql`json_set(metadata, '$.error', ${kpayResult.reply}, '$.retcode', ${String(kpayResult.retcode)})`, updated_at: new Date() })
+        .set({ status: 'failed', metadata: mergeMetadata({ error: kpayResult.reply, retcode: String(kpayResult.retcode) }), updated_at: new Date() })
         .where(eq(paymentOrders.id, orderId));
 
       throw new Error(`Erreur K-PAY: ${kpayResult.reply}`);
@@ -351,7 +351,7 @@ export async function initiatePayment(
   } catch (error) {
     // Update order status on error
     await db.update(paymentOrders)
-      .set({ status: 'failed', metadata: sql`json_set(metadata, '$.error', ${(error as Error).message})`, updated_at: new Date() })
+      .set({ status: 'failed', metadata: mergeMetadata({ error: (error as Error).message }), updated_at: new Date() })
       .where(eq(paymentOrders.id, orderId));
 
     throw error;
@@ -432,7 +432,7 @@ export async function handleKpayWebhook(
     const newStatus = statusid === '03' ? 'pending' : 'failed';
 
     await db.update(paymentOrders)
-      .set({ status: newStatus, kpay_tid: tid, webhook_received_at: new Date(), webhook_payload: payload, metadata: sql`json_set(metadata, '$.statusdesc', ${statusdesc}, '$.momtransactionid', ${momtransactionid ?? null})`, updated_at: new Date() })
+      .set({ status: newStatus, kpay_tid: tid, webhook_received_at: new Date(), webhook_payload: payload, metadata: mergeMetadata({ statusdesc, momtransactionid: momtransactionid ?? null }), updated_at: new Date() })
       .where(eq(paymentOrders.id, o.id));
 
     log.info({ orderId: o.id, status: newStatus, statusdesc }, 'Webhook : statut mis à jour.');
@@ -588,10 +588,10 @@ export async function getPaymentStats(): Promise<{
 }> {
   const stats = await db.select({
     total: sql<number>`COUNT(*)`.mapWith(Number),
-    successful: sql<number>`SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END)`.mapWith(Number),
-    pending: sql<number>`SUM(CASE WHEN status IN ('pending', 'processing') THEN 1 ELSE 0 END)`.mapWith(Number),
-    failed: sql<number>`SUM(CASE WHEN status IN ('failed', 'cancelled') THEN 1 ELSE 0 END)`.mapWith(Number),
-    collected: sql<number>`SUM(CASE WHEN status = 'succeeded' THEN amount ELSE 0 END)`.mapWith(Number),
+    successful: sql<number>`COALESCE(SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END), 0)`.mapWith(Number),
+    pending: sql<number>`COALESCE(SUM(CASE WHEN status IN ('pending', 'processing') THEN 1 ELSE 0 END), 0)`.mapWith(Number),
+    failed: sql<number>`COALESCE(SUM(CASE WHEN status IN ('failed', 'cancelled') THEN 1 ELSE 0 END), 0)`.mapWith(Number),
+    collected: sql<number>`COALESCE(SUM(CASE WHEN status = 'succeeded' THEN amount ELSE 0 END), 0)`.mapWith(Number),
   }).from(paymentOrders);
 
   const total = stats[0]?.total ?? 0;
@@ -606,7 +606,7 @@ export async function getPaymentStats(): Promise<{
   const byCountryRows = await db.select({
     country: sql<string>`CASE
       WHEN phone_number LIKE '+237%' THEN 'Cameroun'
-      WHEN phone_number LIKE '+225%' THEN 'Côte d'Ivoire'
+      WHEN phone_number LIKE '+225%' THEN 'Côte d''Ivoire'
       WHEN phone_number LIKE '+221%' THEN 'Sénégal'
       WHEN phone_number LIKE '+254%' THEN 'Kenya'
       WHEN phone_number LIKE '+250%' THEN 'Rwanda'
@@ -620,10 +620,10 @@ export async function getPaymentStats(): Promise<{
       ELSE 'Autre'
     END`.mapWith(String),
     count: sql<number>`COUNT(*)`.mapWith(Number),
-    total: sql<number>`SUM(CASE WHEN status = 'succeeded' THEN amount ELSE 0 END)`.mapWith(Number),
+    total: sql<number>`COALESCE(SUM(CASE WHEN status = 'succeeded' THEN amount ELSE 0 END), 0)`.mapWith(Number),
   }).from(paymentOrders).groupBy(sql`CASE
       WHEN phone_number LIKE '+237%' THEN 'Cameroun'
-      WHEN phone_number LIKE '+225%' THEN 'Côte d'Ivoire'
+      WHEN phone_number LIKE '+225%' THEN 'Côte d''Ivoire'
       WHEN phone_number LIKE '+221%' THEN 'Sénégal'
       WHEN phone_number LIKE '+254%' THEN 'Kenya'
       WHEN phone_number LIKE '+250%' THEN 'Rwanda'
@@ -644,10 +644,10 @@ export async function getPaymentStats(): Promise<{
 
   // By provider
   const byProviderRows = await db.select({
-    provider: sql<string>`json_extract(metadata, '$.provider')`.mapWith(String),
+    provider: sql<string>`${paymentOrders.metadata}->>'provider'`.mapWith(String),
     count: sql<number>`COUNT(*)`.mapWith(Number),
-    total: sql<number>`SUM(CASE WHEN status = 'succeeded' THEN amount ELSE 0 END)`.mapWith(Number),
-  }).from(paymentOrders).groupBy(sql`json_extract(metadata, '$.provider')`);
+    total: sql<number>`COALESCE(SUM(CASE WHEN status = 'succeeded' THEN amount ELSE 0 END), 0)`.mapWith(Number),
+  }).from(paymentOrders).groupBy(sql`${paymentOrders.metadata}->>'provider'`);
 
   const byProvider: Record<string, { count: number; total: number }> = {};
   for (const row of byProviderRows) {

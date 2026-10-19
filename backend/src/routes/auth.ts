@@ -68,7 +68,7 @@ router.post('/register', async (req: Request, res: Response) => {
   if (existing[0]) return res.status(409).json({ error: 'Un compte existe déjà avec cette adresse e-mail' });
 
   const hash = bcrypt.hashSync(password, 10);
-  const bonus = Number(getSetting('registration_bonus_credits')) || 0;
+  const bonus = Number(await getSetting('registration_bonus_credits')) || 0;
 
   const insertResult = await db.insert(users).values({ email: email.toLowerCase(), name, password_hash: hash, role: 'user', credits: bonus, is_active: true }).returning({ id: users.id });
   const userId = insertResult[0].id;
@@ -115,7 +115,7 @@ router.post('/login', async (req: Request, res: Response) => {
   // H5 : réinitialiser le compteur de tentatives échouées au login réussi.
   await db.update(users).set({ last_login_at: new Date(), failed_login_attempts: 0, locked_until: null }).where(eq(users.id, u.id));
   const row = await db.select({ token_version: users.token_version }).from(users).where(eq(users.id, u.id)).limit(1);
-  issueTokens(res, u.id, u.role, row[0]?.token_version ?? 1);
+  await issueTokens(res, u.id, u.role, row[0]?.token_version ?? 1);
   return res.json({ user: safe(u) });
 });
 
@@ -135,7 +135,7 @@ router.post('/refresh', async (req: Request, res: Response) => {
     clearAuthCookies(res);
     return res.status(401).json({ error: 'Compte désactivé ou introuvable' });
   }
-  issueTokens(res, user[0].id, user[0].role, user[0].token_version);
+  await issueTokens(res, user[0].id, user[0].role, user[0].token_version);
   res.json({ ok: true });
 });
 
@@ -161,7 +161,7 @@ router.put('/profile', requireAuth, async (req: Request, res: Response) => {
 
 router.post('/logout', requireAuth, async (req: Request, res: Response) => {
   const { userId } = req as Request & { userId: number };
-  revokeAllRefreshTokens(userId);
+  await revokeAllRefreshTokens(userId);
   clearAuthCookies(res);
   res.json({ ok: true });
 });
@@ -219,7 +219,7 @@ router.post('/tenant-login', async (req: Request, res: Response) => {
   }
 
   // Vérifier l'appartenance user-tenant
-  const membershipRow = await db.select({ role: users.role }).from(users).innerJoin(tenantUsers, eq(users.id, tenantUsers.user_id)).where(eq(tenantUsers.tenant_id, t.id)).limit(1);
+  const membershipRow = await db.select({ role: tenantUsers.role }).from(tenantUsers).where(and(eq(tenantUsers.tenant_id, t.id), eq(tenantUsers.user_id, u.id))).limit(1);
   if (!membershipRow[0]) {
     return res.status(403).json({ error: 'Vous n\'êtes pas membre de ce tenant.' });
   }

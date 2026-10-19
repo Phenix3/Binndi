@@ -102,7 +102,7 @@ router.post('/initiate', requireAuth, async (req: Request, res: Response) => {
 
 router.get('/:id/status', requireAuth, async (req: Request, res: Response) => {
   const { userId } = req as Request & { userId: number };
-  const orderId = parseInt(req.params.id, 10);
+  const orderId = parseInt(String(req.params.id), 10);
 
   if (isNaN(orderId)) {
     return res.status(400).json({ error: 'ID invalide' });
@@ -154,7 +154,7 @@ router.post('/webhook/kpay', async (req: Request, res: Response) => {
 
 router.get('/:id/check', requireAuth, async (req: Request, res: Response) => {
   const { userId } = req as Request & { userId: number };
-  const orderId = parseInt(req.params.id, 10);
+  const orderId = parseInt(String(req.params.id), 10);
 
   if (isNaN(orderId)) {
     return res.status(400).json({ error: 'ID invalide' });

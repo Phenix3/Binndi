@@ -108,9 +108,9 @@ router.post('/emit', (req, res) => {
 /**
  * GET /api/v1/webhooks/deliveries — Liste les webhooks en attente ou échoués.
  */
-router.get('/deliveries', (req, res) => {
+router.get('/deliveries', async (req, res) => {
   const tenantId = getTenantId(req);
-  const deliveries = getPendingWebhookDeliveries(tenantId);
+  const deliveries = await getPendingWebhookDeliveries(tenantId);
   res.json({ data: deliveries });
 });
 
@@ -121,7 +121,7 @@ const replaySchema = z.object({
 /**
  * POST /api/v1/webhooks/replay — Rejoue un webhook échoué.
  */
-router.post('/replay', (req, res) => {
+router.post('/replay', async (req, res) => {
   const tenantId = getTenantId(req);
   const parsed = replaySchema.safeParse(req.body);
   if (!parsed.success) {
@@ -129,7 +129,7 @@ router.post('/replay', (req, res) => {
   }
 
   const { delivery_id } = parsed.data;
-  const ok = replayWebhookDelivery(delivery_id, tenantId);
+  const ok = await replayWebhookDelivery(delivery_id, tenantId);
   if (!ok) {
     return res.status(404).json({ error: 'Livraison introuvable ou déjà traitée' });
   }
