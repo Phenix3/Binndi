@@ -1,8 +1,8 @@
-# AfroDocs
+# Binndi
 
 Générateur de documents administratifs piloté par l'IA, pensé pour les pays d'Afrique centrale, de l'Ouest, de l'Est, du Nord et australe.
 
-**AfroDocs** permet de créer des lettres de motivation, demandes d'emploi, demandes de congé, bourses, réclamations, attestations, etc. — rédigés, adaptés au pays ciblé puis relus par une **chaîne d'agents IA spécialisés et configurables**.
+**Binndi** permet de créer des lettres de motivation, demandes d'emploi, demandes de congé, bourses, réclamations, attestations, etc. — rédigés, adaptés au pays ciblé puis relus par une **chaîne d'agents IA spécialisés et configurables**.
 
 ## Fonctionnalités
 
@@ -23,9 +23,11 @@ Générateur de documents administratifs piloté par l'IA, pensé pour les pays 
 ## Architecture
 
 ```
-backend/   API Express + TypeScript + SQLite (better-sqlite3)
+backend/   API Express 5 + TypeScript + PostgreSQL (Drizzle ORM, driver pg)
 frontend/  SPA React + Vite + TypeScript + Tailwind CSS (PWA)
 ```
+
+L'API sert aussi une **API B2B multi-tenant** (`/api/v1/*`, authentification par clé `ak_live_…`) pour les institutions.
 
 ## Démarrage rapide
 
@@ -33,11 +35,30 @@ frontend/  SPA React + Vite + TypeScript + Tailwind CSS (PWA)
 
 - Node.js ≥ 18 (20 recommandé)
 - npm
+- PostgreSQL (serveur local ou distant)
 
 ### Installation
 
 ```bash
 npm run install:all
+```
+
+### Base de données
+
+Créez le rôle et la base attendus par défaut (ou pointez `DATABASE_URL` vers les vôtres) :
+
+```sql
+CREATE ROLE afrodocs WITH LOGIN PASSWORD 'afrodocs';
+CREATE DATABASE afrodocs OWNER afrodocs;
+```
+
+Au démarrage, l'API **applique automatiquement les migrations Drizzle** (`backend/drizzle/`) puis exécute le seed idempotent (admin, agents, types de documents, packs, devises, réglages).
+
+Après une modification de `backend/src/schema.ts`, générez la migration correspondante :
+
+```bash
+cd backend
+npx drizzle-kit generate
 ```
 
 ### Configuration
@@ -49,11 +70,11 @@ Le backend lit un fichier `backend/.env` (voir `backend/.env.example`, document�
 | `NODE_ENV` | `development` | Active la validation des secrets au démarrage en `production` |
 | `PORT` | `3001` | Port de l'API |
 | `HOST` | `0.0.0.0` | Adresse d'écoute |
-| `DB_PATH` | `backend/data/afrodocs.db` | Chemin de la base SQLite |
+| `DATABASE_URL` | `postgresql://afrodocs:afrodocs@localhost:5432/afrodocs` | Chaîne de connexion PostgreSQL |
 | `JWT_SECRET` | valeur de dev | Secret JWT (**obligatoire** en production, `openssl rand -hex 32`) |
 | `JWT_EXPIRES_IN` | `7d` | Durée de validité des jetons |
 | `FRONTEND_ORIGIN` | `*` | Origines CORS autorisées (à restreindre en production) |
-| `ADMIN_EMAIL` | `admin@afrodocs.africa` | Compte admin créé au premier démarrage |
+| `ADMIN_EMAIL` | `admin@binndi.com` | Compte admin créé au premier démarrage |
 | `ADMIN_PASSWORD` | `Admin@2026!` | Mot de passe admin initial (à changer) |
 | `DATA_ENCRYPTION_KEY` | — (dev sans chiffrement) | Clé hex 32 octets : chiffrement AES-256-GCM des secrets en base |
 
@@ -81,11 +102,13 @@ Le kit de déploiement VPS (systemd, Nginx/Caddy, script de sauvegarde, checklis
 
 ## CI
 
-`.github/workflows/ci.yml` exécute à chaque push/PR : typecheck backend + frontend, les **9 suites de vérification** (voir ci-dessous) sur une base SQLite jetable, et les builds backend + frontend.
+`.github/workflows/ci.yml` exécute à chaque push/PR : typecheck backend + frontend, les suites de vérification (voir ci-dessous) et les builds backend + frontend.
+
+> ⚠️ **À migrer** : la CI et les suites `scripts/verify*.ts` utilisent encore l'ancienne base SQLite (`DB_PATH`, `db.prepare`). Elles ne fonctionnent plus depuis le passage à PostgreSQL et doivent être portées vers Drizzle avec une base PostgreSQL de test (service `postgres` dans la CI).
 
 ## Vérifications
 
-Le projet n'utilise pas de framework de test : chaque domaine critique possède une **suite de vérification** autonome (fonctions pures + base SQLite temporaire, sans clé IA ni SMTP), qui échoue avec un code de sortie non nul :
+Le projet n'utilise pas de framework de test : chaque domaine critique possède une **suite de vérification** autonome (sans clé IA ni SMTP), qui échoue avec un code de sortie non nul. Elles sont **en attente de migration vers PostgreSQL** (voir ci-dessus) :
 
 ```bash
 cd backend
@@ -104,7 +127,7 @@ npx tsx scripts/verifyTemplateExports.ts # 10 — mise en page, exports PDF/DOCX
 
 Au premier lancement, un administrateur est créé :
 
-- **E-mail** : `admin@afrodocs.africa`
+- **E-mail** : `admin@binndi.com`
 - **Mot de passe** : `Admin@2026!`
 
 Changez immédiatement ce mot de passe depuis l'espace administrateur → Utilisateurs (et `ADMIN_PASSWORD` / `ADMIN_EMAIL` en production — la validation au démarrage alerte sinon).
@@ -145,15 +168,17 @@ Changez immédiatement ce mot de passe depuis l'espace administrateur → Utilis
 | `POST` | `/api/payments/webhook/kpay` | Webhook K-PAY (signature HMAC obligatoire) |
 | `GET` | `/api/user/export` / `DELETE /api/user/account` | RGPD : export / suppression du compte |
 | `/api/admin/*` | — | Administration (réservé admin) |
+| `/api/v1/*` | — | API B2B des tenants (clé API `Authorization: Bearer ak_live_…`) |
 
 ## Sécurité
 
-- Mots de passe hachés (bcrypt), JWT en **cookie HttpOnly**, rôles, rate limiting (global, login, register, admin, paiements).
+- Mots de passe hachés (bcrypt), JWT en **cookie HttpOnly**, rôles, rate limiting (global 1000/15 min, admin 600/15 min, login 5/15 min, register 3/h, paiements).
+- Express 5 : une erreur dans un handler `async` renvoie une 500 au lieu d'arrêter le processus.
 - Les clés API des fournisseurs ne sont jamais renvoyées par l'API (uniquement un indicateur `has_key`) ; les secrets en base sont chiffrés (AES-256-GCM, `DATA_ENCRYPTION_KEY`).
 - Les documents sont privés : un utilisateur ne voit que les siens ; rendu Markdown sécurisé côté client (aucun HTML brut).
-- Webhooks K-PAY signés (HMAC-SHA256) et idempotents ; débit de crédits atomique (transaction SQLite).
+- Webhooks K-PAY signés (HMAC-SHA256) et idempotents ; débit de crédits en transaction PostgreSQL.
 - Journal d'audit structuré (pino), rétention automatique, endpoints RGPD (export / suppression).
 
 ## Licence
 
-© 2026 AfroDocs — Tous droits réservés.
+© 2026 Binndi — Tous droits réservés.

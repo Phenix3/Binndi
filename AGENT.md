@@ -1,23 +1,23 @@
-# AGENT.md — Guide pour agents IA travaillant sur AfroDocs
+# AGENT.md — Guide pour agents IA travaillant sur Binndi
 
-Ce fichier décrit l'architecture, les conventions et les flux de travail du projet **AfroDocs** (générateur de documents administratifs par IA pour les pays africains). Lisez-le avant toute modification.
+Ce fichier décrit l'architecture, les conventions et les flux de travail du projet **Binndi** (générateur de documents administratifs par IA pour les pays africains). Lisez-le avant toute modification.
 
 ## Vue d'ensemble
 
-AfroDocs permet de générer des documents administratifs (lettres de motivation, demandes de congé, réclamations, attestations…) via une **chaîne d'agents IA** (rédacteur → adaptateur régional → correcteur). Les types de documents, les agents, les fournisseurs IA et la tarification sont **configurables depuis l'espace administrateur** sans toucher au code.
+Binndi permet de générer des documents administratifs (lettres de motivation, demandes de congé, réclamations, attestations…) via une **chaîne d'agents IA** (rédacteur → adaptateur régional → correcteur). Les types de documents, les agents, les fournisseurs IA et la tarification sont **configurables depuis l'espace administrateur** sans toucher au code.
 
 Le projet est un monorepo npm simple avec deux sous-projets indépendants :
 
 | Dossier | Rôle | Stack |
 |---|---|---|
-| `backend/` | API REST | Express 4 + TypeScript (ESM, `NodeNext`) + SQLite (`better-sqlite3`) + Zod |
+| `backend/` | API REST | Express 5 + TypeScript (ESM, `NodeNext`) + PostgreSQL (Drizzle ORM + `pg`) + Zod |
 | `frontend/` | SPA | React 18 + Vite 5 + TypeScript + Tailwind CSS 3 + react-router-dom 6 + i18next |
 
 Langue principale du code et des messages : **français** (erreurs API, messages UI, commentaires). La langue de l'interface est `fr` par défaut, `en` en second.
 
 ## Démarrage rapide
 
-Prérequis : Node.js ≥ 18, npm (le projet utilise aussi `pnpm-lock.yaml` à la racine mais `package-lock.json` est présent ; utilisez **npm**, c'est ce que les scripts racine utilisent).
+Prérequis : Node.js ≥ 18, PostgreSQL accessible via `DATABASE_URL` (migrations Drizzle appliquées automatiquement au démarrage), npm (le projet utilise aussi `pnpm-lock.yaml` à la racine mais `package-lock.json` est présent ; utilisez **npm**, c'est ce que les scripts racine utilisent).
 
 ```bash
 npm run install:all   # installe backend/ et frontend/
@@ -58,7 +58,7 @@ npx tsx scripts/verifyWebhooks.ts     # 10 — webhooks sortants, HMAC, retry
 
 Créé automatiquement au premier démarrage (voir `backend/src/data/seed.ts`) :
 
-- **E-mail** : `admin@afrodocs.africa`
+- **E-mail** : `admin@binndi.com`
 - **Mot de passe** : `Admin@2026!`
 
 ## Approche C : multi-tenant & API B2B
@@ -162,9 +162,10 @@ Le portail B2B utilise une authentification par clé API Bearer (séparée de l'
 
 ```
 src/
-├── index.ts            # Point d'entrée : Express, helmet, cors, montage des routes, seed()
-├── config.ts           # Variables d'environnement (dotenv charge `backend/.env`, PORT, DB_PATH, JWT_SECRET, ADMIN_*…) + assertSafeConfig() (validation en production : JWT_SECRET de dev ou PORT invalide → exit 1)
-├── db.ts               # Connexion better-sqlite3 (WAL, foreign_keys ON) + schéma DDL + migrations légères
+├── index.ts            # Point d'entrée : migrations, seed(), balayages périodiques, Express, helmet, cors, rate limiting, montage des routes
+├── config.ts           # Variables d'environnement (dotenv charge `backend/.env`, PORT, DATABASE_URL, JWT_SECRET, ADMIN_*…) + assertSafeConfig() (validation en production : JWT_SECRET de dev ou PORT invalide → exit 1)
+├── db.ts               # Pool pg + instance Drizzle (`db`), runMigrations() (dossier `backend/drizzle/`), closePool()
+├── schema.ts           # Schéma Drizzle (pgTable) de toutes les tables — source de vérité des migrations
 ├── types.ts            # Types partagés (User, Document, Agent, Provider, DocumentType, Settings…)
 ├── data/
 │   ├── countries.ts    # Catalogue 5 régions + 45 pays (name, region, language, currency_code)
@@ -173,7 +174,10 @@ src/
 │   ├── seedAgents.ts   # 4 agents préchargés (rédacteur, correcteur, adaptateur régional, rédacteur juridique)
 │   └── seedDocumentTypes.ts  # Types de documents préchargés (champs, prompts, agents liés)
 ├── middleware/
-│   └── auth.ts         # signToken, requireAuth, requireAdmin, optionalAuth, getAuth (JWT Bearer + cookie HttpOnly)
+│   ├── auth.ts         # signToken, requireAuth, requireAdmin, optionalAuth, getAuth (JWT Bearer + cookie HttpOnly), refresh tokens
+│   ├── apiAuth.ts      # requireApiKey : authentification B2B par clé `ak_live_…` pour /api/v1
+│   └── rateLimit.ts    # globalLimiter, authLimiter, registerLimiter, adminLimiter
+├── tenant/             # Multi-tenant B2B : model (tenants), userModel (tenant_users), apiKey, tenantContext
 ├── routes/
 │   ├── auth.ts         # register, login, me, profile (GET/PUT), config public
 │   ├── catalog.ts      # regions, countries, document-types (publics), agents, packages, pricing, dashboard
@@ -196,25 +200,35 @@ src/
 ### Conventions backend à respecter
 
 - **ESM strict** (`"type": "module"`, `module: NodeNext`) : les imports relatifs **doivent** porter l'extension `.js` même si le fichier source est `.ts` (ex. `import { config } from './config.js'`). Ne pas l'oublier.
-- **SQLite** : `better-sqlite3` est synchrone, pas de `async` pour les requêtes. Utiliser les requêtes préparées. Les colonnes JSON (`fields`, `regions`, `countries`, `data`, `profile`) sont stockées en texte et parsées à la lecture (`JSON.parse`).
+- **PostgreSQL + Drizzle** : toutes les requêtes sont **asynchrones**. Passer par le query builder (`db.select()…`, `db.insert()…returning({ id })`) ; le SQL brut via `` sql`…` `` doit référencer les colonnes par `${table.colonne}` (jamais d'alias inventés comme `d.` ou `r.`). Les colonnes JSON (`fields`, `regions`, `countries`, `data`, `profile`, `metadata`…) sont en `jsonb` : Drizzle renvoie directement des objets.
+- **Pièges Drizzle/PostgreSQL** (tous rencontrés lors de la migration, tous invisibles au typecheck) :
+  - **Toujours `await`** les appels async (`getSetting`, `issueTokens`, services…). `Number(getSetting(…))` donne `NaN`, une promesse non attendue répond trop tôt ou fait planter.
+  - **Colonnes `timestamp` : passer un `Date`**, jamais `toISOString()`. Bannir `as any` sur les valeurs insérées : il masque l'erreur jusqu'à l'exécution.
+  - **Agrégats** : `COUNT(*)` et `SUM()` reviennent en **chaîne** avec `pg` → ajouter `.mapWith(Number)`. `SUM()` sur zéro ligne renvoie `NULL` → l'envelopper dans `COALESCE(…, 0)`.
+  - **Booléens** : `accepted = true`, pas `= 1`.
+  - **Pas de fonctions SQLite** : `json_set`/`json_extract` → `jsonb ||` / `->>` ; `datetime('now')` → `new Date()` ou `now()`.
+  - **`GROUP BY`** : toute colonne non agrégée du `SELECT` doit figurer dans le `GROUP BY`.
+  - **Chaînes SQL littérales** : doubler les apostrophes (`'Côte d''Ivoire'`).
+- **Erreurs async** : Express 5 transmet les rejets des handlers `async` au middleware d'erreur (réponse 500) ; `index.ts` journalise aussi les `unhandledRejection`. Ne pas réintroduire de wrapper ni revenir à Express 4.
+- **Migrations** : modifier `src/schema.ts` puis `npx drizzle-kit generate` (dans `backend/`) ; les migrations de `drizzle/` sont appliquées au démarrage par `runMigrations()`.
 - **Validation** : toutes les entrées passent par **Zod** (`z.object(...).safeParse(req.body)`), première erreur renvoyée en `400` avec `{ error: message }`.
 - **Réponses d'erreur** : toujours `{ error: string }`, en français. Statuts utilisés : `400` invalide, `401` non authentifié, `403` interdit, `404` introuvable, `409` conflit/état, `402` crédits insuffisants, `500` erreur interne, `502` erreur fournisseur IA (`AiError.status = 502`).
 - **Auth** : `requireAuth` injecte `userId` et `role` sur la requête (`req as Request & AuthenticatedRequest`). `requireAdmin` se place après `requireAuth`. Les routes admin (`users.ts`, `admin.ts`) appliquent `router.use(requireAuth, requireAdmin)`.
-- **Transactions SQL** : utiliser `db.transaction(...)` pour les opérations atomiques (crédits, inscription).
+- **Transactions SQL** : utiliser `await db.transaction(async (tx) => { … })` et passer par `tx` à l'intérieur (crédits, suppression de compte).
 - **Seed idempotent** : `seed()` est appelé au démarrage dans `index.ts` ; chaque bloc ne s'exécute que si la table est vide. Ne jamais supprimer les données utilisateur.
 
 ### Base de données (schéma clé)
 
-Tables : `users`, `providers`, `agents`, `document_types`, `documents`, `credit_packages`, `transactions`, `settings` (key/value), `currencies`, `rework_refusals`, `notifications`, `doc_format_variants`, `document_versions`, `deliveries`, `variant_suggestions`.
+Schéma complet dans `src/schema.ts`. Tables principales : `users`, `refresh_tokens`, `providers`, `agents`, `document_types`, `documents`, `credit_packages`, `transactions`, `settings` (key/value), `currencies`, `rework_refusals`, `notifications`, `doc_format_variants`, `document_versions`, `deliveries`, `variant_suggestions`, `payment_orders`, `audit_logs`, et pour le B2B `tenants`, `tenant_users`, `api_keys`, `usage_counters`, `webhook_deliveries`.
 
 - `documents.status` : `draft` → `generating` → `generated` | `error`.
 - Rôles d'agents : `writer` (rédacteur), `reviewer` (correcteur), `localizer` (adaptateur régional).
 - Types de fournisseurs : `openai` (compatible : OpenAI, DeepSeek, Groq, Mistral, Ollama…) ou `anthropic`.
-- Migrations : `db.ts` applique des `ALTER TABLE` conditionnels via `columnExists` (ex. `users.profile`).
+- Migrations : générées par drizzle-kit dans `backend/drizzle/`, appliquées au démarrage (`runMigrations()`). Ne jamais éditer une migration déjà appliquée : en générer une nouvelle.
 
 ### Pipeline de génération (`services/generator.ts`)
 
-1. Vérification des crédits puis débit atomique (`debitUserAtomic` — check + debit dans une seule transaction SQLite).
+1. Vérification des crédits puis débit atomique (`debitUserAtomic` — check + debit dans une seule transaction PostgreSQL).
 2. Statut passé à `generating`, appel de `runAgentPipeline` :
    - **writer** (obligatoire) reçoit `system_prompt` du type + données utilisateur + contexte géographique ;
    - **localizer** (si pays renseigné, différent du writer) adapte ;
@@ -327,7 +341,8 @@ Formats : `markdown`, `html` (convertisseur maison), `docx` (lib `docx`), `pdf` 
 
 Protection contre le brute-force et le spam via `express-rate-limit` :
 
-- **Global** (`globalLimiter`) : 100 requêtes / 15 min par IP — appliqué à toutes les routes dans `index.ts`.
+- **Global** (`globalLimiter`) : 1000 requêtes / 15 min par IP — appliqué à toutes les routes dans `index.ts` (la SPA fait plusieurs appels par écran, doublés en dev par `React.StrictMode`).
+- **Admin** (`adminLimiter`) : 600 requêtes / 15 min par IP — monté **une seule fois** sur `/api/admin` (couvre aussi `/api/admin/users`).
 - **Login** (`authLimiter`) : 5 tentatives / 15 min par IP — monté AVANT les routes auth sur `/api/auth/login`.
 - **Register** (`registerLimiter`) : 3 comptes / heure par IP — monté sur `/api/auth/register`.
 - **Payments initiate** : rate limiting dédié dans `routes/payments.ts` (5/min par user, en mémoire).
@@ -346,12 +361,12 @@ AES-256-GCM applicatif pour protéger les données sensibles au repos :
 
 Droits fondamentaux des utilisateurs (RGPD art. 17 et 20) :
 
-- **`DELETE /api/user/account`** (`requireAuth`) : suppression complète et irréversible en transaction SQLite — documents + versions (CASCADE), transactions, payment_orders, notifications, rework_refusals, deliveries, puis le compte. Action journalisée `[rgpd] account_deleted`.
-- **`GET /api/user/export`** (`requireAuth`) : export JSON structuré contenant user (sans password_hash), profile, documents, transactions, payments. Téléchargé comme fichier `afrodocs-export-{id}-{ts}.json`.
+- **`DELETE /api/user/account`** (`requireAuth`) : suppression complète et irréversible en transaction PostgreSQL — documents + versions (CASCADE), transactions, payment_orders, notifications, rework_refusals, deliveries, puis le compte. Action journalisée `[rgpd] account_deleted`.
+- **`GET /api/user/export`** (`requireAuth`) : export JSON structuré contenant user (sans password_hash), profile, documents, transactions, payments. Téléchargé comme fichier `binndi-export-{id}-{ts}.json`.
 
 ### Atomicité débit crédits (`services/credits.ts`)
 
-`debitUserAtomic(userId, amount, description): boolean` fusionne `hasSufficientCredits()` et `debitUser()` dans une **seule transaction SQLite** — élimine la race condition TOCTOU entre le check et le debit. Retourne `true` si succès, `false` si solde insuffisant (aucun effet de bord). Utilisé par `routes/documents.ts` pour la génération et la modification.
+`debitUserAtomic(userId, amount, description): boolean` fusionne `hasSufficientCredits()` et `debitUser()` dans une **seule transaction PostgreSQL**. ⚠️ Sous PostgreSQL (isolation `READ COMMITTED`), la lecture du solde n'est pas verrouillée : deux débits concurrents peuvent encore passer tous les deux. Il faut ajouter un `SELECT … FOR UPDATE` (`.for('update')` en Drizzle) ou un `UPDATE … WHERE credits >= amount` conditionnel. Retourne `true` si succès, `false` si solde insuffisant (aucun effet de bord). Utilisé par `routes/documents.ts` pour la génération et la modification.
 
 - Vérifications : `npx tsx scripts/verifySecurity.ts` (20 cas : crypto, debitAtomic, chiffrement settings, RGPD).
 
@@ -417,7 +432,8 @@ src/
 |---|---|---|
 | `PORT` | `3001` | Port de l'API |
 | `HOST` | `0.0.0.0` | Interface d'écoute |
-| `DB_PATH` | `backend/data/afrodocs.db` | Chemin de la base SQLite |
+| `DATABASE_URL` | `postgresql://afrodocs:afrodocs@localhost:5432/afrodocs` | Chaîne de connexion PostgreSQL |
+| `DATA_ENCRYPTION_KEY` | — (dev sans chiffrement) | Clé hex 32 octets pour le chiffrement AES-256-GCM des secrets |
 | `JWT_SECRET` | valeur de dev | Secret JWT (à changer en prod) |
 | `JWT_EXPIRES_IN` | `7d` | Durée de validité du token |
 | `FRONTEND_ORIGIN` | `*` | Origines CORS (séparées par des virgules) |
@@ -428,8 +444,9 @@ Les **clés API des fournisseurs IA** ne se configurent PAS par variables d'envi
 ## Points d'attention / pièges courants
 
 - **Extensions `.js` dans les imports backend** : le plus gros piège du projet ; oublier l'extension casse le build NodeNext.
-- **JSON en base** : toujours sérialiser avec `JSON.stringify` à l'écriture et `JSON.parse` à la lecture ; les lignes `SELECT *` sur `document_types` renvoient des chaînes JSON brutes — parser via `parseDocType`/`getDocType`.
-- **Pas de tests** : vérifier avec les typechecks ; pour les changements backend, `npm --prefix backend run typecheck` ; frontend, `npm --prefix frontend run lint`.
+- **JSON en base** : colonnes `jsonb`, Drizzle lit et écrit des objets directement. Certaines routes gardent un `typeof x === 'string' ? JSON.parse(x) : x` hérité de SQLite : c'est inoffensif, mais inutile dans le nouveau code.
+- **Pas de tests fonctionnels opérationnels** : les suites `scripts/verify*.ts` et la CI utilisent encore SQLite (`db.prepare`, `DB_PATH`) et **ne fonctionnent plus** depuis la migration : elles sont à porter vers Drizzle. En attendant, vérifier avec les typechecks (`npm --prefix backend run typecheck`, `npm --prefix frontend run lint`), **et tester les routes modifiées à l'exécution** : le typecheck ne détecte ni les promesses non attendues ni le SQL invalide.
+- **Ne jamais confondre un import de table et une variable locale** : `res.json({ providers })` a renvoyé l'objet table Drizzle au lieu de la liste (structure circulaire → crash). Nommer les résultats différemment des tables (`providersList`).
 - **Frontend strict** : `noUnusedLocals`/`noUnusedParameters` — supprimer tout code mort, sinon le typecheck échoue.
 - **Le seed s'exécute à chaque démarrage** : ne pas le rendre destructif ; les blocs sont gardés par des comptages de lignes.
 - **Coût en crédits** : toute génération **et toute modification** (`rework`) débite `document_types.credits_cost` et rembourse automatiquement en cas d'échec (ou de refus hors périmètre pour le rework) — ne pas casser cette invariante.
