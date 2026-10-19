@@ -125,8 +125,10 @@ async function bootstrap(): Promise<void> {
   app.use('/api/credits', creditRoutes);
   app.use('/api/payments', paymentRoutes);
   app.use('/api/user', userGdprRoutes);
-  app.use('/api/admin/users', adminLimiter, userRoutes);
-  app.use('/api/admin', adminLimiter, adminRoutes);
+  // Limiteur admin monté une seule fois : /api/admin/users ne compte pas double.
+  app.use('/api/admin', adminLimiter);
+  app.use('/api/admin/users', userRoutes);
+  app.use('/api/admin', adminRoutes);
   app.use('/api/v1', apiRoutes);
 
   app.use((req, res) => {
