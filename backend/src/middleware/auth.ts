@@ -7,9 +7,9 @@ import type { AuthenticatedRequest } from '../types.js';
 import { refreshTokens, users } from '../schema.js';
 import { eq, sql } from 'drizzle-orm';
 
-export const COOKIE_NAME = 'afrodocs_token';
-export const ACCESS_COOKIE = 'afrodocs_access';
-export const REFRESH_COOKIE = 'afrodocs_refresh';
+export const COOKIE_NAME = 'binndi_token';
+export const ACCESS_COOKIE = 'binndi_access';
+export const REFRESH_COOKIE = 'binndi_refresh';
 
 // H6 : access token 15 min, refresh token 30 jours.
 const ACCESS_EXPIRY = '15m';
@@ -84,10 +84,10 @@ export async function revokeAllRefreshTokens(userId: number): Promise<void> {
 
 function extractAccessToken(req: Request): string | null {
   // Nouveau cookie HttpOnly (15 min)
-  const accessCookie = (req as unknown as { cookies?: Record<string, string> }).cookies?.afrodocs_access;
+  const accessCookie = (req as unknown as { cookies?: Record<string, string> }).cookies?.binndi_access;
   if (accessCookie) return accessCookie;
   // Ancien cookie (backward-compat pendant migration)
-  const legacyCookie = (req as unknown as { cookies?: Record<string, string> }).cookies?.afrodocs_token;
+  const legacyCookie = (req as unknown as { cookies?: Record<string, string> }).cookies?.binndi_token;
   if (legacyCookie) return legacyCookie;
   // Fallback Authorization header
   const header = req.headers.authorization;
@@ -108,7 +108,7 @@ async function verifyPayload(req: Request): Promise<AuthPayload | null> {
 }
 
 export function extractRefreshToken(req: Request): string | null {
-  return (req as unknown as { cookies?: Record<string, string> }).cookies?.afrodocs_refresh ?? null;
+  return (req as unknown as { cookies?: Record<string, string> }).cookies?.binndi_refresh ?? null;
 }
 
 /** Incrémente la version de session d'un utilisateur, invalidant tous les JWT existants. */

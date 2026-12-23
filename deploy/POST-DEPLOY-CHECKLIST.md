@@ -6,19 +6,21 @@ Exécuter **15 minutes** après le premier déploiement. Cocher chaque item.
 
 ## ✅ Infrastructure
 
-- [ ] `systemctl status afrodocs-api` → **active (running)**
+- [ ] `systemctl status binndi-api` → **active (running)**
 - [ ] `curl http://127.0.0.1:3001/api/health` → `{"ok":true,...}`
-- [ ] `journalctl -u afrodocs-api --since "10 min ago"` → pas d'erreurs
+- [ ] `journalctl -u binndi-api --since "10 min ago"` → pas d'erreurs
 - [ ] DNS résolu : `dig binndi.com` → IP du serveur
 - [ ] HTTPS valide : `curl -I https://binndi.com` → `200 OK`
 
 ## ✅ Sécurité
 
-- [ ] `NODE_ENV=production` dans `/etc/afrodocs/.env`
+- [ ] `NODE_ENV=production` dans `/etc/binndi/.env`
 - [ ] `JWT_SECRET` différent de la valeur de développement
 - [ ] `ADMIN_PASSWORD` différent de `Admin@2026!`
 - [ ] `DATA_ENCRYPTION_KEY` défini (64 caractères hex)
 - [ ] `FRONTEND_ORIGIN` pas de `*`
+- [ ] `PUBLIC_URL` = adresse publique de l'application (K-PAY y confirme les paiements)
+- [ ] `ALLOW_SIMULATED_PURCHASES` absent (sinon les crédits sont offerts)
 - [ ] `assertSafeConfig()` passée au démarrage (pas de warnings dans les logs)
 - [ ] Rate limiting actif : `for i in $(seq 1 10); do curl -s -o /dev/null -w "%{http_code}" http://localhost:3001/api/auth/login; done` → 429 après 5 tentatives
 
@@ -27,8 +29,8 @@ Exécuter **15 minutes** après le premier déploiement. Cocher chaque item.
 - [ ] Login admin : https://binndi.com → page de connexion
 - [ ] Register d'un utilisateur de test → redirection vers le dashboard
 - [ ] Logout → reconnexion nécessaire
-- [ ] Cookie `afrodocs_access` présent (HttpOnly, 15 min)
-- [ ] Cookie `afrodocs_refresh` présent (HttpOnly, 30 jours)
+- [ ] Cookie `binndi_access` présent (HttpOnly, 15 min)
+- [ ] Cookie `binndi_refresh` présent (HttpOnly, 30 jours)
 
 ## ✅ Fonctionnalités
 
@@ -54,14 +56,18 @@ Exécuter **15 minutes** après le premier déploiement. Cocher chaque item.
 
 ## ✅ Sauvegardes
 
-- [ ] Cron backup actif : `crontab -l | grep afrodocs`
-- [ ] Premier backup produit : `ls -la /opt/afrodocs/backups/`
-- [ ] Intégrité vérifiée : `sqlite3 /opt/afrodocs/backups/afrodocs-*.db "PRAGMA integrity_check;"` → `ok`
+- [ ] Cron backup actif : `crontab -l | grep binndi`
+- [ ] Première sauvegarde produite : `sudo /opt/binndi/deploy/backup.sh` → « Sauvegarde vérifiée »
+- [ ] Restauration essayée dans une base vide :
+  `sudo -u postgres createdb essai_restauration`, puis
+  `sudo cat /opt/binndi/backups/<fichier>.dump | sudo -u postgres pg_restore --no-owner --exit-on-error -d essai_restauration`
+- [ ] Copie de `/etc/binndi/.env` gardée hors du serveur (`DATA_ENCRYPTION_KEY`)
+- [ ] Copie des sauvegardes hors du serveur (`rclone`, voir `backup.sh`)
 
 ## ✅ Monitoring
 
 - [ ] Probe uptime configurée (UptimeRobot, Uptime Kuma, etc.) sur `/api/health`
-- [ ] Logs journald : `journalctl -u afrodocs-api --since "1 heure" | grep -c error` → 0
+- [ ] Logs journald : `journalctl -u binndi-api --since "1 heure" | grep -c error` → 0
 
 ## ✅ Smoke test complet
 

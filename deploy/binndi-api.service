@@ -1,14 +1,14 @@
 [Unit]
 Description=Binndi API — générateur de documents administratifs par IA
-After=network.target
-Documentation=file:///opt/afrodocs/ROADMAP.md
+After=network.target postgresql.service
+Documentation=file:///opt/binndi/ROADMAP.md
 
 [Service]
 Type=simple
-User=afrodocs
-Group=afrodocs
-WorkingDirectory=/opt/afrodocs/backend
-EnvironmentFile=/etc/afrodocs/.env
+User=binndi
+Group=binndi
+WorkingDirectory=/opt/binndi/backend
+EnvironmentFile=/etc/binndi/.env
 ExecStart=/usr/bin/node dist/index.js
 Restart=always
 RestartSec=5
@@ -19,7 +19,7 @@ StartLimitIntervalSec=60
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
-ReadWritePaths=/opt/afrodocs/backend/data
+ReadWritePaths=/opt/binndi/backend/data
 PrivateTmp=yes
 
 # Ressources
@@ -29,7 +29,7 @@ CPUQuota=80%
 # Logs
 StandardOutput=journal
 StandardError=journal
-SyslogIdentifier=afrodocs-api
+SyslogIdentifier=binndi-api
 
 [Install]
 WantedBy=multi-user.target

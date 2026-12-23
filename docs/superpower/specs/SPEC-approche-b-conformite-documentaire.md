@@ -5,7 +5,7 @@ Dépend de : ROADMAP.md (approche B) · Contexte : harness verrouillé existant 
 
 ## Overview
 
-AfroDocs génère des documents administratifs « bien rédigés » mais **jamais vérifiés contre ce que l'administration cible attend**. Cette spec ajoute la couche d'acceptation : une base de **variants de format par (type de document × pays × type d'institution)**, un **validateur de conformité pur** qui contrôle le document généré contre ce format, une **boucle d'auto-correction** ciblée qui corrige les manquements avant livraison, et un **badge de conformité** visible par l'utilisateur.
+Binndi génère des documents administratifs « bien rédigés » mais **jamais vérifiés contre ce que l'administration cible attend**. Cette spec ajoute la couche d'acceptation : une base de **variants de format par (type de document × pays × type d'institution)**, un **validateur de conformité pur** qui contrôle le document généré contre ce format, une **boucle d'auto-correction** ciblée qui corrige les manquements avant livraison, et un **badge de conformité** visible par l'utilisateur.
 
 Principe directeur (non négociable, hérité du harness) : **le spec de format est de la donnée (éditable en admin) ; les règles de validation sont du code (verrouillées, jamais configurables).**
 

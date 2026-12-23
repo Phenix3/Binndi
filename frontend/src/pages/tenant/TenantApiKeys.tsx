@@ -38,7 +38,7 @@ export default function TenantApiKeys() {
       setCreateName('');
       // Stocker la clé brute pour affichage unique
       if (res.key) {
-        (window as any).__afrodocs_new_api_key = res.key;
+        (window as any).__binndi_new_api_key = res.key;
       }
       load();
     } catch (err: any) {
@@ -125,7 +125,7 @@ export default function TenantApiKeys() {
                 onChange={(v) => setCreateName(v)}
               />
               <Button type="submit" variant="accent" loading={creating} className="col-span-2 lg:col-span-1">
-                {t('tenant.apiKeys.create')}
+                {t('tenant.apiKeys.newKey')}
               </Button>
             </form>
           </CardContent>
@@ -133,7 +133,7 @@ export default function TenantApiKeys() {
       )}
 
       {/* New key display */}
-      {(window as any).__afrodocs_new_api_key && (
+      {(window as any).__binndi_new_api_key && (
         <Card className="mb-6 border-accent bg-accent/10">
           <CardContent className="p-6">
             <div className="flex items-center gap-3">
@@ -145,12 +145,12 @@ export default function TenantApiKeys() {
             </div>
             <div className="mt-4 flex items-center gap-2">
               <code className="font-mono text-xs bg-accent/20 px-3 py-1.5 rounded-lg text-accent break-all">
-                {(window as any).__afrodocs_new_api_key}
+                {(window as any).__binndi_new_api_key}
               </code>
               <button
                 onClick={() => {
-                  onCopy((window as any).__afrodocs_new_api_key);
-                  delete (window as any).__afrodocs_new_api_key;
+                  onCopy((window as any).__binndi_new_api_key);
+                  delete (window as any).__binndi_new_api_key;
                 }}
                 className="rounded-lg p-2 text-accent hover:bg-accent/20"
                 title={t('common.copy')}
@@ -158,7 +158,7 @@ export default function TenantApiKeys() {
                 <Copy size={16} />
               </button>
               <button
-                onClick={() => delete (window as any).__afrodocs_new_api_key}
+                onClick={() => delete (window as any).__binndi_new_api_key}
                 className="rounded-lg p-2 text-accent/60 hover:bg-accent/20"
               >
                 <Trash2 size={16} />

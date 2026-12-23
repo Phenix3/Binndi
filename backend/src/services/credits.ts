@@ -1,6 +1,6 @@
 import { db } from '../db.js';
 import { users, transactions } from '../schema.js';
-import { and, eq, gte, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, sql } from 'drizzle-orm';
 
 export async function getBalance(userId: number): Promise<number> {
   const row = await db.select({ credits: users.credits }).from(users).where(eq(users.id, userId)).limit(1);
@@ -76,6 +76,6 @@ export async function debitUserAtomic(userId: number, amount: number, descriptio
 }
 
 export async function listTransactions(userId: number, limit = 50): Promise<unknown[]> {
-  const rows = await db.select().from(transactions).where(eq(transactions.user_id, userId)).orderBy(transactions.id).limit(limit);
+  const rows = await db.select().from(transactions).where(eq(transactions.user_id, userId)).orderBy(desc(transactions.id)).limit(limit);
   return rows;
 }

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Loader2, CheckCircle, XCircle, Clock, ExternalLink, Copy, RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../../lib/api';
@@ -13,6 +13,7 @@ interface PaymentWaitingProps {
 }
 
 const POLL_INTERVAL = 3000; // 3 seconds
+const CHECK_EVERY = 5; // un appel sur 5 interroge K-PAY, au cas où sa confirmation se perd
 const MAX_POLL_TIME = 5 * 60 * 1000; // 5 minutes
 
 export default function PaymentWaiting({
@@ -27,10 +28,14 @@ export default function PaymentWaiting({
   const [elapsed, setElapsed] = useState(0);
   const [copied, setCopied] = useState(false);
 
+  const polls = useRef(0);
+
   // Poll for payment status
   const checkStatus = useCallback(async () => {
     try {
-      const result = await api.get<PaymentStatus>(`/api/payments/${payment.orderId}/status`);
+      polls.current += 1;
+      const action = polls.current % CHECK_EVERY === 0 ? 'check' : 'status';
+      const result = await api.get<PaymentStatus>(`/api/payments/${payment.orderId}/${action}`);
       setStatus(result);
 
       if (result.status === 'succeeded') {

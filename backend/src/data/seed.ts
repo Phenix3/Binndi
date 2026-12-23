@@ -6,9 +6,9 @@ import { CURRENCIES } from './currencies.js';
 import { seedAgents } from './seedAgents.js';
 import { seedDocumentTypes } from './seedDocumentTypes.js';
 import { seedFormatVariants } from './seedFormatVariants.js';
-import { eq, and, sql } from 'drizzle-orm';
+import { eq, gt, sql } from 'drizzle-orm';
 import {
-  users, providers, creditPackages, settings, currencies, documentTypes,
+  users, providers, creditPackages, transactions, settings, currencies, documentTypes,
 } from '../schema.js';
 
 export async function seed(): Promise<void> {
@@ -26,12 +26,11 @@ export async function seed(): Promise<void> {
     });
     const adminUser = await db.select({ id: users.id }).from(users).where(eq(users.email, config.defaultAdminEmail)).limit(1);
     if (adminUser[0]) {
-      await db.insert(creditPackages).values({
-        name: 'Crédits initiaux',
+      await db.insert(transactions).values({
+        user_id: adminUser[0].id,
+        amount: 500,
+        type: 'bonus',
         description: 'Crédits initiaux de l’administrateur',
-        credits: 500,
-        price: 0,
-        is_active: true,
       });
     }
   }
@@ -63,21 +62,22 @@ export async function seed(): Promise<void> {
   await seedDocumentTypes();
 
   // Credit packages par défaut
-  const pkgCount = await db.select({ count: sql`count(*)` }).from(creditPackages);
+  const pkgCount = await db.select({ count: sql`count(*)` }).from(creditPackages).where(gt(creditPackages.price, 0));
   if (Number(pkgCount[0]?.count) === 0) {
+    // Prix en FCFA, la devise par défaut (réglage `currency` ci-dessous).
     await db.insert(creditPackages).values([
       {
         name: 'Découverte',
         description: 'Pour tester l’outil et générer vos premiers documents.',
         credits: 30,
-        price: 4.9,
+        price: 3200,
         is_active: true,
       },
       {
         name: 'Essentiel',
         description: 'Idéal pour une recherche d’emploi active.',
         credits: 100,
-        price: 14.9,
+        price: 9800,
         badge: 'Populaire',
         is_active: true,
       },
@@ -85,14 +85,14 @@ export async function seed(): Promise<void> {
         name: 'Professionnel',
         description: 'Pour les demandeurs fréquents et indépendants.',
         credits: 250,
-        price: 32.9,
+        price: 21600,
         is_active: true,
       },
       {
         name: 'Agence',
         description: 'Pour les cabinets, agences et organisations.',
         credits: 1000,
-        price: 99.9,
+        price: 65500,
         badge: 'Meilleure valeur',
         is_active: true,
       },

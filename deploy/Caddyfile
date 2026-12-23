@@ -4,7 +4,7 @@
 
 binndi.com {
     # --- Frontend SPA ---
-    root * /opt/afrodocs/frontend/dist
+    root * /opt/binndi/frontend/dist
 
     # Assets statiques (cache agressif)
     @assets path /assets/*
@@ -44,7 +44,7 @@ binndi.com {
 
     # --- Logs ---
     log {
-        output file /var/log/caddy/afrodocs.log
+        output file /var/log/caddy/binndi.log
         format json
     }
 }

@@ -161,7 +161,7 @@ La couche d'acceptation : base de **formats institutionnels par pays** (gabarits
   - **M5** : Script `verifySecurity.ts` (20/20) — crypto (5 cas), debit atomic (4 assertions), chiffrement settings (4 assertions), RGPD export (3 assertions), RGPD suppression (4 assertions).
   - **M6** : Documentation AGENT.md + ROADMAP.md.
 - **Phase 2 — Pré-production : IMPLÉMENTÉE** :
-  - **M1** : JWT → cookie HttpOnly (`middleware/auth.ts` : `extractToken()` lit cookie `afrodocs_token` puis fallback Bearer ; `routes/auth.ts` : `setTokenCookie()` httpOnly/secure/sameSite/7j ; nouveau `POST /api/auth/logout` pour clear cookie). Supporté par `cookie-parser` dans `index.ts`.
+  - **M1** : JWT → cookie HttpOnly (`middleware/auth.ts` : `extractToken()` lit cookie `binndi_token` puis fallback Bearer ; `routes/auth.ts` : `setTokenCookie()` httpOnly/secure/sameSite/7j ; nouveau `POST /api/auth/logout` pour clear cookie). Supporté par `cookie-parser` dans `index.ts`.
   - **M2** : Audit logging structuré (`services/audit.ts` : `logAudit()` fail-open, `extractIp()` X-Forwarded-For). Table `audit_logs` dans `db.ts`. Journalisation dans `routes/users.ts` (block/unblock/role_change/password_change/credits_adjust), `routes/admin.ts` (settings.update), `routes/documents.ts` (document.generate/document.delete).
   - **M3** : Timeout appels IA 60s (`services/ai.ts` : AbortController sur Anthropic + OpenAI, erreur descriptive, nettoyage en `finally`).
   - **M4** : Rétention données (`services/retention.ts` : `runRetentionSweep()` — webhook_payloads > 90j NULL, audit_logs > 1 an DELETE, paiements échoués > 30j DELETE). Balayage au démarrage + toutes les 6h dans `index.ts`.

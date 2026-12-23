@@ -61,7 +61,7 @@ export interface FormatVariantRow {
   country: string | null;
   region: string | null;
   institution_kind: string;
-  spec: string;
+  spec: unknown;
   verified: boolean;
   source_url: string | null;
   notes: string;
@@ -73,7 +73,8 @@ export interface FormatVariantRow {
 export function parseVariantRow(row: FormatVariantRow): FormatVariant {
   let spec: unknown = {};
   try {
-    spec = JSON.parse(row.spec);
+    // jsonb : déjà un objet, ou une chaîne si la valeur stockée est corrompue.
+    spec = typeof row.spec === 'string' ? JSON.parse(row.spec) : row.spec;
   } catch {
     /* spec corrompue → défauts via normalizeFormatVariant */
   }

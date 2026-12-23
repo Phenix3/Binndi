@@ -71,7 +71,7 @@ router.post('/', async (req, res) => {
     country: country ?? null,
     region: region ?? null,
     institution_kind,
-    spec: JSON.stringify(spec),
+    spec,
     verified,
     source_url: source_url ?? null,
     notes,
@@ -105,7 +105,7 @@ router.put('/:id', async (req, res) => {
   if (updates.country !== undefined) setClause.country = updates.country ?? null;
   if (updates.region !== undefined) setClause.region = updates.region ?? null;
   if (updates.institution_kind !== undefined) setClause.institution_kind = updates.institution_kind;
-  if (updates.spec !== undefined) setClause.spec = JSON.stringify(updates.spec);
+  if (updates.spec !== undefined) setClause.spec = updates.spec;
   if (updates.verified !== undefined) setClause.verified = updates.verified;
   if (updates.source_url !== undefined) setClause.source_url = updates.source_url ?? null;
   if (updates.notes !== undefined) setClause.notes = updates.notes;

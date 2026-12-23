@@ -8,7 +8,7 @@
  * Cas 12-14 : résolution des variants (resolveFormatVariant) — tables temporaires
  * créées puis supprimées (nettoyage systématique).
  */
-import { db } from '../src/db.js';
+import { db } from './lib/testDb.js';
 import {
   normalizeFormatVariant,
   resolveFormatVariant,
@@ -195,48 +195,48 @@ console.log('— Cas 11 : variant non vérifié → statut plafonné à warning 
 
 console.log('— Cas 12-14 : résolution des variants (tables temporaires) —');
 {
-  const typeInfo = db
-    .prepare("INSERT INTO document_types (name, slug, description, category, icon, fields, system_prompt, output_format, template, language, is_active) VALUES (?,?,?,?,?,?,?,?,?,?,1)")
+  const typeInfo = await db
+    .prepare("INSERT INTO document_types (name, slug, description, category, icon, fields, system_prompt, output_format, template, language, is_active) VALUES (?,?,?,?,?,?,?,?,?,?,true)")
     .run('Type conformité test', 'type-conf-test', '', 'Administratif', '📄', '[]', 'Prompt test', 'markdown', 'letter', 'fr');
   const typeId = Number(typeInfo.lastInsertRowid);
   const insert = db.prepare(
     `INSERT INTO doc_format_variants (document_type_id, country, region, institution_kind, spec, verified, is_active)
-     VALUES (?,?,?,?,?,1,1)`
+     VALUES (?,?,?,?,?,true,true)`
   );
   try {
     // Priorité : (type, pays, institution) > (type, pays) > (type, région) > (type, global)
-    insert.run(typeId, null, null, 'generic', JSON.stringify({ recipient: 'Global' }));
-    insert.run(typeId, 'BF', null, 'generic', JSON.stringify({ recipient: 'Pays BF' }));
-    insert.run(typeId, 'CM', 'afrique-centrale', 'generic', JSON.stringify({ recipient: 'Région CM' }));
-    insert.run(typeId, 'CM', 'afrique-centrale', 'employeur', JSON.stringify({ recipient: 'CM employeur' }));
+    await insert.run(typeId, null, null, 'generic', JSON.stringify({ recipient: 'Global' }));
+    await insert.run(typeId, 'BF', null, 'generic', JSON.stringify({ recipient: 'Pays BF' }));
+    await insert.run(typeId, 'CM', 'afrique-centrale', 'generic', JSON.stringify({ recipient: 'Région CM' }));
+    await insert.run(typeId, 'CM', 'afrique-centrale', 'employeur', JSON.stringify({ recipient: 'CM employeur' }));
 
-    const exact = resolveFormatVariant(typeId, 'CM', 'afrique-centrale', 'employeur');
+    const exact = await resolveFormatVariant(typeId, 'CM', 'afrique-centrale', 'employeur');
     check(exact?.spec.recipient === 'CM employeur', `priorité (type,pays,institution) → got ${exact?.spec.recipient}`);
-    const countryLevel = resolveFormatVariant(typeId, 'CM', 'afrique-centrale', 'mairie');
+    const countryLevel = await resolveFormatVariant(typeId, 'CM', 'afrique-centrale', 'mairie');
     check(countryLevel?.spec.recipient === 'Région CM' || countryLevel?.spec.recipient === 'CM employeur', 'niveau pays/région résolu');
-    const regionLevel = resolveFormatVariant(typeId, 'CM', 'afrique-centrale', 'generic');
+    const regionLevel = await resolveFormatVariant(typeId, 'CM', 'afrique-centrale', 'generic');
     check(regionLevel?.spec.recipient === 'Région CM', `niveau région → got ${regionLevel?.spec.recipient}`);
-    const global = resolveFormatVariant(typeId, 'SN', null, 'generic');
+    const global = await resolveFormatVariant(typeId, 'SN', null, 'generic');
     check(global?.spec.recipient === 'Global', `niveau global → got ${global?.spec.recipient}`);
-    check(resolveFormatVariant(typeId + 999, 'CM', 'afrique-centrale', 'employeur') === null, 'type inconnu → null');
+    check(await resolveFormatVariant(typeId + 999, 'CM', 'afrique-centrale', 'employeur') === null, 'type inconnu → null');
 
     // Cas 13 : tie-break déterministe (id le plus récent)
-    insert.run(typeId, 'TG', null, 'generic', JSON.stringify({ recipient: 'Ancien TG' }));
-    insert.run(typeId, 'TG', null, 'generic', JSON.stringify({ recipient: 'Nouveau TG' }));
-    const tg = resolveFormatVariant(typeId, 'TG', null, 'generic');
+    await insert.run(typeId, 'TG', null, 'generic', JSON.stringify({ recipient: 'Ancien TG' }));
+    await insert.run(typeId, 'TG', null, 'generic', JSON.stringify({ recipient: 'Nouveau TG' }));
+    const tg = await resolveFormatVariant(typeId, 'TG', null, 'generic');
     check(tg?.spec.recipient === 'Nouveau TG', `tie-break id récent → got ${tg?.spec.recipient}`);
 
     // Cas 14 : spec corrompue → défauts, pas de crash
-    db.prepare('UPDATE doc_format_variants SET spec = ? WHERE document_type_id = ?').run('not-json{{{', typeId);
-    const corrupted = resolveFormatVariant(typeId, 'TG', null, 'generic');
+    await db.prepare('UPDATE doc_format_variants SET spec = ? WHERE document_type_id = ?').run(JSON.stringify('not-json{{{'), typeId);
+    const corrupted = await resolveFormatVariant(typeId, 'TG', null, 'generic');
     check(corrupted !== null, 'variant résolu malgré spec corrompue');
     if (corrupted) {
       const report = validateConformity('Contenu générique suffisamment long pour le gabarit générique.', corrupted, {}, 'generic');
       check(report.checks.length > 0, 'validation sans crash sur spec corrompue');
     }
   } finally {
-    db.prepare('DELETE FROM doc_format_variants WHERE document_type_id = ?').run(typeId);
-    db.prepare('DELETE FROM document_types WHERE id = ?').run(typeId);
+    await db.prepare('DELETE FROM doc_format_variants WHERE document_type_id = ?').run(typeId);
+    await db.prepare('DELETE FROM document_types WHERE id = ?').run(typeId);
   }
 }
 

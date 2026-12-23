@@ -362,7 +362,7 @@ export const docFormatVariants = pgTable('doc_format_variants', {
 
 export const deliveries = pgTable('deliveries', {
   id: serial('id').primaryKey(),
-  document_id: integer('document_id').notNull(),
+  document_id: integer('document_id').notNull().references(() => documents.id, { onDelete: 'cascade' }),
   user_id: integer('user_id').notNull(),
   format_variant_id: integer('format_variant_id'),
   accepted: boolean('accepted'),
@@ -385,7 +385,7 @@ export const deliveries = pgTable('deliveries', {
 
 export const variantSuggestions = pgTable('variant_suggestions', {
   id: serial('id').primaryKey(),
-  variant_id: integer('variant_id').notNull(),
+  variant_id: integer('variant_id').notNull().references(() => docFormatVariants.id, { onDelete: 'cascade' }),
   kind: text('kind').notNull(),
   value: text('value').notNull(),
   applied_by: integer('applied_by').notNull(),
@@ -454,7 +454,7 @@ export const auditLogs = pgTable('audit_logs', {
 
 export const documentVersions = pgTable('document_versions', {
   id: serial('id').primaryKey(),
-  document_id: integer('document_id').notNull(),
+  document_id: integer('document_id').notNull().references(() => documents.id, { onDelete: 'cascade' }),
   tenant_id: integer('tenant_id'),
   version: integer('version').notNull(),
   content: text('content'),
@@ -473,7 +473,7 @@ export const documentVersions = pgTable('document_versions', {
 
 export const refreshTokens = pgTable('refresh_tokens', {
   id: serial('id').primaryKey(),
-  user_id: integer('user_id').notNull(),
+  user_id: integer('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   token_hash: text('token_hash').notNull().unique(),
   expires_at: timestamp('expires_at').notNull(),
   created_at: timestamp('created_at').notNull().defaultNow(),

@@ -1,74 +1,74 @@
 #!/bin/bash
-# Binndi — Script de backup SQLite (nightly cron)
+# Binndi — Sauvegarde PostgreSQL (cron de nuit, et avant chaque mise à jour par deploy.sh)
 #
-# Installation :
-#   chmod +x /opt/afrodocs/deploy/backup.sh
-#   crontab -e → ajouter : 0 2 * * * /opt/afrodocs/deploy/backup.sh >> /var/log/afrodocs-backup.log 2>&1
+# Usage : sudo /opt/binndi/deploy/backup.sh
 #
-# Prérequis :
-#   - sqlite3 installé (apt install sqlite3)
-#   - Chiffrement du backup : GPG ou age (optionnel mais recommandé)
-#   - Stockage externe : rclone/S3/B2 (optionnel)
+# La base est celle de DATABASE_URL, prise dans l'environnement ou dans /etc/binndi/.env.
+# Prérequis : pg_dump et pg_restore, d'une version au moins égale à celle du serveur.
+#
+# Restaurer (remplace le contenu de la base visée) :
+#   pg_restore --clean --if-exists --no-owner --exit-on-error --dbname="$DATABASE_URL" fichier.dump
+#
+# ⚠️ Conserver aussi /etc/binndi/.env à part : sans sa DATA_ENCRYPTION_KEY, les clés
+#    K-PAY et SMTP contenues dans la sauvegarde sont illisibles.
 
 set -euo pipefail
+umask 077 # les sauvegardes contiennent des données personnelles
 
-# --- Configuration ---
-DB_PATH="${DB_PATH:-/opt/afrodocs/backend/data/afrodocs.db}"
-BACKUP_DIR="${BACKUP_DIR:-/opt/afrodocs/backups}"
-RETENTION_DAYS=14
-ENCRYPT=true
-GPG_RECIPIENT="${GPG_RECIPIENT:-}"  # email GPG pour chiffrement
+ENV_FILE="${ENV_FILE:-/etc/binndi/.env}"
+BACKUP_DIR="${BACKUP_DIR:-/opt/binndi/backups}"
+RETENTION_DAYS="${RETENTION_DAYS:-14}"
+GPG_RECIPIENT="${GPG_RECIPIENT:-}" # adresse d'une clé GPG publique, pour chiffrer (recommandé)
 
-# --- Fonctions ---
-log() {
-    echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*"
-}
+log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*"; }
+error() { log "ERREUR: $*" >&2; exit 1; }
 
-error() {
-    log "ERREUR: $*" >&2
-    exit 1
-}
+command -v pg_dump >/dev/null 2>&1 || error "pg_dump non installé (apt install postgresql-client)"
+command -v pg_restore >/dev/null 2>&1 || error "pg_restore non installé (apt install postgresql-client)"
 
-# --- Vérifications ---
-command -v sqlite3 >/dev/null 2>&1 || error "sqlite3 non installé (apt install sqlite3)"
-[ -f "$DB_PATH" ] || error "Base de données introuvable : $DB_PATH"
+# Lecture ciblée : le fichier .env n'est pas un script shell, il ne faut pas l'exécuter.
+if [ -z "${DATABASE_URL:-}" ] && [ -r "$ENV_FILE" ]; then
+    DATABASE_URL=$(sed -n 's/^DATABASE_URL=//p' "$ENV_FILE" | tail -n 1)
+fi
+[ -n "${DATABASE_URL:-}" ] || error "DATABASE_URL introuvable (environnement ou $ENV_FILE)"
+
+# Le mot de passe passe par l'environnement : dans les arguments, `ps` le montrerait.
+if [[ "$DATABASE_URL" =~ ^(postgres(ql)?://[^:/@]+):([^@]*)@(.*)$ ]]; then
+    encoded="${BASH_REMATCH[3]}"
+    DATABASE_URL="${BASH_REMATCH[1]}@${BASH_REMATCH[4]}"
+    PGPASSWORD=$(printf '%b' "${encoded//%/\\x}")
+    export PGPASSWORD
+fi
 
 mkdir -p "$BACKUP_DIR"
+BACKUP_FILE="$BACKUP_DIR/binndi-$(date +%F-%H%M%S).dump"
+PARTIAL="$BACKUP_FILE.partiel"
+trap 'rm -f "$PARTIAL"' EXIT
 
-# --- WAL checkpoint (déchiffre le WAL dans le fichier principal) ---
-log "WAL checkpoint sur $DB_PATH..."
-sqlite3 "$DB_PATH" "PRAGMA wal_checkpoint(TRUNCATE);" || error "Échec du WAL checkpoint"
+log "Sauvegarde vers $BACKUP_FILE..."
+pg_dump --format=custom --no-owner --dbname="$DATABASE_URL" --file="$PARTIAL" || error "Échec de pg_dump"
 
-# --- Backup ---
-DATE=$(date +%F)
-BACKUP_FILE="$BACKUP_DIR/afrodocs-$DATE.db"
+# Relire tout le fichier : une archive tronquée échoue ici, pas le jour de la restauration.
+pg_restore --file=/dev/null "$PARTIAL" || error "Sauvegarde illisible"
+CONTENTS=$(pg_restore --list "$PARTIAL")
+grep -q 'TABLE DATA public users ' <<<"$CONTENTS" || error "Sauvegarde sans table users : mauvaise base ?"
 
-log "Backup vers $BACKUP_FILE..."
-sqlite3 "$DB_PATH" ".backup '$BACKUP_FILE'" || error "Échec du backup"
+mv "$PARTIAL" "$BACKUP_FILE"
+log "Sauvegarde vérifiée : $BACKUP_FILE ($(stat -c%s "$BACKUP_FILE") octets)"
 
-# Vérifier l'intégrité
-INTEGRITY=$(sqlite3 "$BACKUP_FILE" "PRAGMA integrity_check;" 2>/dev/null)
-[ "$INTEGRITY" = "ok" ] || error "Backup corrompu : $INTEGRITY"
-
-FILESIZE=$(stat -f%z "$BACKUP_FILE" 2>/dev/null || stat -c%s "$BACKUP_FILE" 2>/dev/null)
-log "Backup terminé : $BACKUP_FILE ($FILESIZE octets)"
-
-# --- Chiffrement (optionnel) ---
-if [ "$ENCRYPT" = true ] && [ -n "$GPG_RECIPIENT" ]; then
+if [ -n "$GPG_RECIPIENT" ]; then
     log "Chiffrement GPG..."
     gpg --batch --yes --recipient "$GPG_RECIPIENT" --encrypt "$BACKUP_FILE" || error "Échec du chiffrement"
     rm -f "$BACKUP_FILE"
-    log "Backup chiffré : ${BACKUP_FILE}.gpg"
+    log "Sauvegarde chiffrée : $BACKUP_FILE.gpg"
 fi
 
-# --- Rétention : supprimer les backups de plus de N jours ---
-log "Nettoyage des backups de plus de $RETENTION_DAYS jours..."
-find "$BACKUP_DIR" -name "afrodocs-*.db*" -mtime +"$RETENTION_DAYS" -delete -print | while read -r f; do
-    log "Supprimé : $f"
-done
+# Atteint seulement après une sauvegarde réussie : un échec répété ne vide pas le dossier.
+# Les anciennes sauvegardes SQLite (.db) ne sont pas touchées.
+find "$BACKUP_DIR" -maxdepth 1 -type f -name 'binndi-*.dump*' -mtime +"$RETENTION_DAYS" -print -delete |
+    while read -r f; do log "Supprimé (plus de $RETENTION_DAYS jours) : $f"; done
 
-# --- Stockage externe (optionnel) ---
-# Décommenter pour envoyer vers S3/B2/Scaleway :
-# rclone copy "$BACKUP_DIR/afrodocs-$DATE.db" remote:afrodocs-backups/ --progress
+# --- Copie hors du serveur (à activer : une panne de disque emporterait tout) ---
+# rclone copy "$BACKUP_DIR" remote:binndi-backups/
 
-log "Backup complet."
+log "Terminé."

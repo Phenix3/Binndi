@@ -14,6 +14,10 @@ const pool = new Pool({
   max: 20,
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: 10000,
+  // Un script qui a terminé rend la main tout de suite ; le serveur, lui, reste tenu par son port.
+  allowExitOnIdle: true,
+  // Les colonnes sont des `timestamp` sans fuseau, que Drizzle lit en UTC : now() doit l'être aussi.
+  options: '-c timezone=UTC',
 });
 
 pool.on('connect', () => {

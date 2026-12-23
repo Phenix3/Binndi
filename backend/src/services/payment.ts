@@ -1,9 +1,10 @@
 import crypto from 'node:crypto';
 import { db } from '../db.js';
 import { getSetting } from './settings.js';
+import { config } from '../config.js';
 import { createChildLogger } from './logger.js';
 import { paymentOrders, users, creditPackages, transactions } from '../schema.js';
-import { eq, and, or, gte, lte, desc, sql, type SQL } from 'drizzle-orm';
+import { eq, and, ne, inArray, gte, lte, desc, sql, type SQL } from 'drizzle-orm';
 
 const log = createChildLogger('payment');
 
@@ -76,6 +77,8 @@ export interface KpayWebhookPayload {
 
 const KPAY_BASE_URL = 'https://pay.esicia.com/';
 const PAYMENT_EXPIRY_MINUTES = 15;
+/** Statuts d'une commande dont l'issue n'est pas encore connue. */
+const OPEN_STATUSES = ['pending', 'processing'];
 
 // Mapping currency → provider K-PAY
 const CURRENCY_PROVIDER_MAP: Record<string, string> = {
@@ -282,6 +285,14 @@ export async function initiatePayment(
   }
 
   const p = pkg[0];
+  // K-PAY attend un entier : la commande enregistre le montant réellement demandé.
+  const amount = Math.round(p.price);
+  if (amount <= 0) {
+    throw new Error('Ce pack ne peut pas être payé : prix nul');
+  }
+
+  // Sans adresse publique, K-PAY ne pourrait pas confirmer le paiement : ne pas débiter le client.
+  const publicUrl = getPublicBaseUrl();
 
   // Currency comes from settings
   const currency = (await getSetting('currency')) || 'XOF';
@@ -297,12 +308,15 @@ export async function initiatePayment(
   const insertResult = await db.insert(paymentOrders).values({
     user_id: req.userId,
     package_id: req.packageId,
-    amount: p.price,
+    // Posé dès maintenant : la confirmation peut arriver avant la réponse à l'appel ci-dessous.
+    kpay_payment_id: refId,
+    amount,
     currency,
     phone_number: req.phoneNumber,
     customer_name: req.customerName || null,
     status: 'pending',
-    metadata: JSON.stringify({ refId, provider, pmethod }),
+    // `credits` et `packageName` figent l'achat : le pack peut changer avant la confirmation.
+    metadata: { refId, provider, pmethod, credits: p.credits, packageName: p.name },
   }).returning({ id: paymentOrders.id });
 
   const orderId = insertResult[0].id;
@@ -314,14 +328,14 @@ export async function initiatePayment(
       email: req.email || `user${req.userId}@binndi.com`,
       details: `Achat pack ${p.name} (${p.credits} crédits)`,
       refid: refId,
-      amount: Math.round(p.price), // K-PAY expects integer
+      amount,
       currency,
       cname: req.customerName || 'Utilisateur Binndi',
       cnumber: String(req.userId),
       pmethod,
       retailerid: settings.retailerId,
-      returl: `${getWebhookBaseUrl()}/api/payments/webhook/kpay`,
-      redirecturl: `${getFrontendBaseUrl()}/payment/callback`,
+      returl: `${publicUrl}/api/payments/webhook/kpay`,
+      redirecturl: `${publicUrl}/profile`,
     });
 
     const kpayResult = result as unknown as KpayPaymentResponse;
@@ -329,30 +343,35 @@ export async function initiatePayment(
     if (kpayResult.success === 1) {
       // Update order with K-PAY identifiers
       await db.update(paymentOrders)
-        .set({ kpay_payment_id: refId, kpay_tid: kpayResult.tid, kpay_retailer_id: settings.retailerId, status: 'processing', updated_at: new Date() })
+        .set({ kpay_tid: kpayResult.tid, kpay_retailer_id: settings.retailerId, updated_at: new Date() })
         .where(eq(paymentOrders.id, orderId));
+      // Ne pas écraser une confirmation déjà reçue.
+      await db.update(paymentOrders)
+        .set({ status: 'processing' })
+        .where(and(eq(paymentOrders.id, orderId), eq(paymentOrders.status, 'pending')));
 
       return {
         orderId,
         kpayRefId: refId,
         status: 'redirect',
         paymentUrl: kpayResult.url,
-        amount: p.price,
+        amount,
         currency,
       };
     } else {
       // K-PAY returned an error
       await db.update(paymentOrders)
-        .set({ status: 'failed', metadata: mergeMetadata({ error: kpayResult.reply, retcode: String(kpayResult.retcode) }), updated_at: new Date() })
+        .set({ metadata: mergeMetadata({ retcode: String(kpayResult.retcode) }) })
         .where(eq(paymentOrders.id, orderId));
 
       throw new Error(`Erreur K-PAY: ${kpayResult.reply}`);
     }
   } catch (error) {
-    // Update order status on error
+    // Un délai dépassé ne dit pas si K-PAY a reçu la demande : une confirmation
+    // ultérieure créditera quand même le client (voir settlePayment).
     await db.update(paymentOrders)
       .set({ status: 'failed', metadata: mergeMetadata({ error: (error as Error).message }), updated_at: new Date() })
-      .where(eq(paymentOrders.id, orderId));
+      .where(and(eq(paymentOrders.id, orderId), inArray(paymentOrders.status, OPEN_STATUSES)));
 
     throw error;
   }
@@ -389,55 +408,99 @@ export async function handleKpayWebhook(
     return { handled: false, orderId: 0 };
   }
 
-  const o = order[0];
+  const handled = await settlePayment(order[0], {
+    statusid,
+    statusdesc,
+    tid,
+    momtransactionid,
+    webhookPayload: data,
+  });
+  return { handled, orderId: order[0].id };
+}
 
-  // Idempotence: already processed
-  if (o.status === 'succeeded' || o.status === 'failed' || o.status === 'cancelled') {
-    log.debug({ orderId: o.id, status: o.status }, 'Webhook ignoré (déjà traité).');
-    return { handled: false, orderId: o.id };
-  }
-
+/**
+ * Applique à une commande l'issue annoncée par K-PAY (webhook ou vérification).
+ * Retourne true si la commande a changé.
+ *
+ * Un succès l'emporte sur `failed` et `cancelled` : le client a été débité, même si la
+ * commande avait expiré entre-temps. Il n'est appliqué qu'une fois : l'UPDATE conditionnel
+ * verrouille la ligne, donc de deux confirmations simultanées une seule crédite.
+ */
+async function settlePayment(
+  order: typeof paymentOrders.$inferSelect,
+  outcome: { statusid: string; statusdesc?: string; tid?: string; momtransactionid?: string; webhookPayload?: KpayWebhookPayload }
+): Promise<boolean> {
   const now = new Date();
+  const common = {
+    kpay_tid: outcome.tid ?? order.kpay_tid,
+    ...(outcome.webhookPayload ? { webhook_received_at: now, webhook_payload: outcome.webhookPayload } : {}),
+    metadata: mergeMetadata({ statusdesc: outcome.statusdesc ?? null, momtransactionid: outcome.momtransactionid ?? null }),
+    updated_at: now,
+  };
 
-  if (statusid === '01') {
-    // Payment successful - credit the user in a transaction
-    await db.transaction(async (tx) => {
-      // Update order status
-      await tx.update(paymentOrders)
-        .set({ status: 'succeeded', kpay_tid: tid, webhook_received_at: now, webhook_payload: payload, paid_at: now, updated_at: now })
-        .where(eq(paymentOrders.id, o.id));
+  if (outcome.statusid === '01') {
+    const credited = await db.transaction(async (tx) => {
+      const claimed = await tx.update(paymentOrders)
+        .set({ ...common, status: 'succeeded', paid_at: now })
+        .where(and(eq(paymentOrders.id, order.id), ne(paymentOrders.status, 'succeeded')))
+        .returning({ id: paymentOrders.id });
+      if (claimed.length === 0) return false;
 
-      // Get package credits
-      const pkg = await tx.select({ credits: creditPackages.credits, name: creditPackages.name }).from(creditPackages).where(eq(creditPackages.id, o.package_id)).limit(1);
-
-      if (pkg[0]) {
-        // Credit the user
-        await tx.update(users).set({ credits: sql`${users.credits} + ${pkg[0].credits}` }).where(eq(users.id, o.user_id));
-
-        // Record transaction
-        await tx.insert(transactions).values({
-          user_id: o.user_id,
-          amount: pkg[0].credits,
-          type: 'purchase',
-          reference: refid,
-          description: `Achat du pack « ${pkg[0].name} » (${pkg[0].credits} crédits, ${o.amount} ${o.currency})`,
-        });
-      }
+      const pack = await purchasedPack(tx, order);
+      await tx.update(users).set({ credits: sql`${users.credits} + ${pack.credits}` }).where(eq(users.id, order.user_id));
+      await tx.insert(transactions).values({
+        user_id: order.user_id,
+        amount: pack.credits,
+        type: 'purchase',
+        reference: order.kpay_payment_id,
+        description: `Achat du pack « ${pack.name} » (${pack.credits} crédits, ${order.amount} ${order.currency})`,
+      });
+      return true;
     });
-
-    log.info({ orderId: o.id, userId: o.user_id }, 'Webhook : paiement réussi, crédité.');
-    return { handled: true, orderId: o.id };
-  } else {
-    // Payment failed or cancelled
-    const newStatus = statusid === '03' ? 'pending' : 'failed';
-
-    await db.update(paymentOrders)
-      .set({ status: newStatus, kpay_tid: tid, webhook_received_at: new Date(), webhook_payload: payload, metadata: mergeMetadata({ statusdesc, momtransactionid: momtransactionid ?? null }), updated_at: new Date() })
-      .where(eq(paymentOrders.id, o.id));
-
-    log.info({ orderId: o.id, status: newStatus, statusdesc }, 'Webhook : statut mis à jour.');
-    return { handled: true, orderId: o.id };
+    if (credited) log.info({ orderId: order.id, userId: order.user_id, previousStatus: order.status }, 'Paiement réussi, crédité.');
+    return credited;
   }
+
+  // Seul « 02 » est un échec. Un statut en attente ou inconnu laisse la commande ouverte.
+  const failed = outcome.statusid === '02';
+  if (!failed && outcome.statusid !== '03') {
+    log.warn({ orderId: order.id, statusid: outcome.statusid }, 'Statut K-PAY inconnu, commande laissée en attente.');
+  }
+  const updated = await db.update(paymentOrders)
+    .set({ ...common, ...(failed ? { status: 'failed' } : {}) })
+    .where(and(eq(paymentOrders.id, order.id), inArray(paymentOrders.status, OPEN_STATUSES)))
+    .returning({ id: paymentOrders.id });
+  if (updated.length > 0) log.info({ orderId: order.id, failed, statusdesc: outcome.statusdesc }, 'Statut du paiement mis à jour.');
+  return updated.length > 0;
+}
+
+/** Pack acheté : figé dans la commande, ou lu en base pour les commandes plus anciennes. */
+async function purchasedPack(
+  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+  order: typeof paymentOrders.$inferSelect
+): Promise<{ credits: number; name: string }> {
+  const meta = order.metadata as { credits?: unknown; packageName?: unknown } | null;
+  if (typeof meta?.credits === 'number') {
+    return { credits: meta.credits, name: String(meta.packageName ?? '') };
+  }
+  const pkg = await tx.select({ credits: creditPackages.credits, name: creditPackages.name }).from(creditPackages).where(eq(creditPackages.id, order.package_id)).limit(1);
+  // Lever annule la transaction : la commande reste à traiter au lieu d'être close sans crédit.
+  if (!pkg[0]) throw new Error(`Commande ${order.id} payée mais pack ${order.package_id} introuvable`);
+  return pkg[0];
+}
+
+/**
+ * Interroge K-PAY sur une commande et applique la réponse. Rattrape un webhook perdu.
+ */
+export async function reconcilePayment(orderId: number): Promise<boolean> {
+  const order = await db.select().from(paymentOrders).where(eq(paymentOrders.id, orderId)).limit(1);
+  if (!order[0]?.kpay_payment_id || order[0].status === 'succeeded') return false;
+  const remote = await checkKpayStatus(order[0].kpay_payment_id);
+  if (remote.refid !== order[0].kpay_payment_id) {
+    log.warn({ orderId, refid: remote.refid }, 'Vérification K-PAY ignorée : référence différente.');
+    return false;
+  }
+  return settlePayment(order[0], remote);
 }
 
 /**
@@ -467,38 +530,43 @@ export async function checkKpayStatus(refId: string): Promise<KpayStatusResponse
 }
 
 /**
- * Expire pending payments older than PAYMENT_EXPIRY_MINUTES
+ * Annule les commandes sans issue après PAYMENT_EXPIRY_MINUTES. Chacune est d'abord
+ * vérifiée auprès de K-PAY : un client débité dont le webhook s'est perdu est crédité.
+ * Retourne le nombre de commandes annulées.
  */
 export async function expirePendingPayments(): Promise<number> {
   const cutoff = new Date(Date.now() - PAYMENT_EXPIRY_MINUTES * 60 * 1000);
+  const stale = await db.select({ id: paymentOrders.id }).from(paymentOrders)
+    .where(and(inArray(paymentOrders.status, OPEN_STATUSES), lte(paymentOrders.created_at, cutoff)))
+    .orderBy(paymentOrders.id)
+    .limit(50);
 
-  const result = await db.update(paymentOrders)
-    .set({ status: 'cancelled', updated_at: new Date() })
-    .where(and(
-      or(eq(paymentOrders.status, 'pending'), eq(paymentOrders.status, 'processing')),
-      lte(paymentOrders.created_at, cutoff)
-    ));
-
-  if ((result.rowCount ?? 0) > 0) {
-    log.info({ count: result.rowCount }, 'Paiements en attente expirés.');
+  let expired = 0;
+  for (const { id } of stale) {
+    try {
+      await reconcilePayment(id);
+    } catch (error) {
+      log.warn({ orderId: id, err: (error as Error).message }, 'Vérification K-PAY impossible avant expiration.');
+    }
+    const result = await db.update(paymentOrders)
+      .set({ status: 'cancelled', updated_at: new Date() })
+      .where(and(eq(paymentOrders.id, id), inArray(paymentOrders.status, OPEN_STATUSES)));
+    expired += result.rowCount ?? 0;
   }
 
-  return result.rowCount ?? 0;
+  if (expired > 0) log.info({ count: expired }, 'Paiements en attente expirés.');
+  return expired;
 }
 
 /**
- * Get base URL for webhooks (backend URL)
+ * Adresse publique de l'application : l'API et l'interface partagent la même origine.
  */
-function getWebhookBaseUrl(): string {
-  const port = process.env.PORT || '3001';
-  return `http://localhost:${port}`;
-}
-
-/**
- * Get frontend base URL
- */
-function getFrontendBaseUrl(): string {
-  return process.env.FRONTEND_URL || 'http://localhost:5173';
+function getPublicBaseUrl(): string {
+  if (config.publicUrl) return config.publicUrl;
+  if (config.nodeEnv === 'production') {
+    throw new Error('Configuration K-PAY incomplète : PUBLIC_URL absente');
+  }
+  return `http://localhost:${config.port}`;
 }
 
 // ──────────────────────────────────────────────────────────────────

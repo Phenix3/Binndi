@@ -2,7 +2,7 @@
  * API client tenant — authentification par clé API Bearer (ak_live_…).
  * Utilisé par le portail tenant pour toutes les routes /api/v1.
  *
- * La clé API est stockée en localStorage (clé 'afrodocs_tenant_api_key').
+ * La clé API est stockée en localStorage (clé 'binndi_tenant_api_key').
  * Aucun cookie n'est utilisé — l'authentification repose sur le header Authorization.
  */
 export class TenantApiError extends Error {
@@ -13,8 +13,8 @@ export class TenantApiError extends Error {
   }
 }
 
-const API_KEY_STORAGE_KEY = 'afrodocs_tenant_api_key';
-const TENANT_STORAGE_KEY = 'afrodocs_tenant';
+const API_KEY_STORAGE_KEY = 'binndi_tenant_api_key';
+const TENANT_STORAGE_KEY = 'binndi_tenant';
 const BASE_PATH = '/api/v1';
 
 function getApiKey(): string | null {

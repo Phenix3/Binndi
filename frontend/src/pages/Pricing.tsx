@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Coins, Loader2, Check, Zap, ArrowRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { api } from '../lib/api';
+import { api, ApiError } from '../lib/api';
 import { useAuth } from '../lib/store';
 import { useToast } from '../components/ui/Toast';
 import { formatMoney } from '../lib/money';
@@ -38,12 +38,11 @@ export default function Pricing() {
       push('success', `${res.message} (réf. ${res.reference})`);
       await refreshUser();
     } catch (err) {
-      const error = err as Error & { response?: { data?: { use_payments?: boolean } } };
       // If live mode, show payment modal
-      if (error.response?.data?.use_payments) {
+      if (err instanceof ApiError && err.data.use_payments) {
         setSelectedPackage(pkg);
       } else {
-        push('error', error.message);
+        push('error', (err as Error).message);
       }
     } finally {
       setBuyingId(null);

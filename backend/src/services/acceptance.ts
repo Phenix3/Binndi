@@ -276,7 +276,7 @@ export async function pendingAcceptanceReminders(days: number): Promise<PendingR
       isNull(deliveries.feedback_at),
       isNull(deliveries.reminded_at),
       or(eq(documents.status, 'delivered'), eq(documents.status, 'renewed')),
-      lte(documents.created_at, new Date(threshold))
+      lte(deliveries.created_at, new Date(threshold))
     ))
     .orderBy(deliveries.id);
 }

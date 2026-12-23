@@ -7,7 +7,7 @@
  * motifs, candidats), application `applyVariantSuggestion` (écriture spec + audit, garde-fous
  * 404/400/409, `already_applied`).
  */
-import { db } from '../src/db.js';
+import { db } from './lib/testDb.js';
 import { extractCandidatePhrases, rejectionInsights, applyVariantSuggestion, EnrichmentError } from '../src/services/enrichment.js';
 import type { EnrichmentKind } from '../src/types.js';
 
@@ -24,8 +24,8 @@ function check(cond: boolean, label: string): void {
 }
 
 // Nettoyage initial : rend le test idempotent même après un run interrompu.
-db.prepare("DELETE FROM documents WHERE title = 'Test enrichissement'").run();
-db.prepare("DELETE FROM doc_format_variants WHERE notes = 'variant-test-enrichissement'").run();
+await db.prepare("DELETE FROM documents WHERE title = 'Test enrichissement'").run();
+await db.prepare("DELETE FROM doc_format_variants WHERE notes = 'variant-test-enrichissement'").run();
 
 // ---------- Extraction pure ----------
 console.log('=== Extraction pure : fréquence multi-détails ===');
@@ -59,45 +59,45 @@ check(!c6.some((c) => c.value.includes('il faut')), 'aucun n-gramme ne traverse 
 // ---------- Fixtures DB ----------
 console.log('=== Fixtures : variant + documents + rejets ===');
 const variantId = (
-  db
+  (await db
     .prepare(
       `INSERT INTO doc_format_variants (document_type_id, country, region, institution_kind, spec, verified, source_url, notes, is_active)
-       VALUES (1, 'Cameroun', NULL, 'employeur', '{"required_mentions":[],"attachments":[]}', 1, NULL, 'variant-test-enrichissement', 1)`
+       VALUES (1, 'Cameroun', NULL, 'employeur', '{"required_mentions":[],"attachments":[]}', true, NULL, 'variant-test-enrichissement', true)`
     )
-    .run().lastInsertRowid
+    .run()).lastInsertRowid
 ) as number;
 
-const insertDoc = (country: string, variant: number | null): number => {
-  db.prepare(
+const insertDoc = async (country: string, variant: number | null): Promise<number> => {
+  const info = await db.prepare(
     `INSERT INTO documents (user_id, document_type_id, title, name, status, data, language, country, version, format_variant_id)
      VALUES (1, 1, 'Test enrichissement', 'test', 'delivered', '{}', 'fr', ?, 1, ?)`
   ).run(country, variant);
-  return (db.prepare('SELECT last_insert_rowid() as id').get() as { id: number }).id;
+  return info.lastInsertRowid;
 };
 
-const insertRejection = (docId: number, variant: number | null, reason: string, details: string): void => {
-  db.prepare(
+const insertRejection = async (docId: number, variant: number | null, reason: string, details: string): Promise<void> => {
+  await db.prepare(
     `INSERT INTO deliveries (document_id, user_id, format_variant_id, accepted, rejection_reason, details, feedback_at)
-     VALUES (?, 1, ?, 0, ?, ?, datetime('now'))`
+     VALUES (?, 1, ?, false, ?, ?, now())`
   ).run(docId, variant, reason, details);
 };
 
-const docA = insertDoc('Cameroun', variantId);
-insertRejection(docA, variantId, 'mentions', 'veuillez ajouter le numéro de récépissé');
-insertRejection(docA, variantId, 'mentions', 'il manque le numéro de récépissé');
-insertRejection(docA, variantId, 'mentions', 'le numéro de récépissé est obligatoire');
-insertRejection(docA, variantId, 'destinataire', 'Monsieur le Directeur des Ressources Humaines');
-insertRejection(docA, variantId, 'pieces', 'il manque attestation de non condamnation');
-insertRejection(docA, variantId, 'pieces', 'attestation de non condamnation requise');
-const docB = insertDoc('Cameroun', variantId);
-insertRejection(docB, variantId, 'mentions', 'ajouter le numéro de récépissé');
-insertRejection(docB, variantId, 'registre', "veuillez agréer l'expression de ma haute considération");
-const docC = insertDoc('Sénégal', null); // contexte SANS variant
-insertRejection(docC, null, 'mentions', 'il manque le cachet de la mairie');
-insertRejection(docC, null, 'mentions', 'veuillez ajouter le cachet de la mairie');
+const docA = await insertDoc('Cameroun', variantId);
+await insertRejection(docA, variantId, 'mentions', 'veuillez ajouter le numéro de récépissé');
+await insertRejection(docA, variantId, 'mentions', 'il manque le numéro de récépissé');
+await insertRejection(docA, variantId, 'mentions', 'le numéro de récépissé est obligatoire');
+await insertRejection(docA, variantId, 'destinataire', 'Monsieur le Directeur des Ressources Humaines');
+await insertRejection(docA, variantId, 'pieces', 'il manque attestation de non condamnation');
+await insertRejection(docA, variantId, 'pieces', 'attestation de non condamnation requise');
+const docB = await insertDoc('Cameroun', variantId);
+await insertRejection(docB, variantId, 'mentions', 'ajouter le numéro de récépissé');
+await insertRejection(docB, variantId, 'registre', "veuillez agréer l'expression de ma haute considération");
+const docC = await insertDoc('Sénégal', null); // contexte SANS variant
+await insertRejection(docC, null, 'mentions', 'il manque le cachet de la mairie');
+await insertRejection(docC, null, 'mentions', 'veuillez ajouter le cachet de la mairie');
 
 console.log('=== Agrégation : groupement par variant ===');
-const groups = rejectionInsights();
+const groups = await rejectionInsights();
 const g1 = groups.find((g) => g.variant_id === variantId);
 check(g1 !== undefined, 'groupe du variant présent');
 check(g1!.total_rejections === 8, `total rejets variant = 8 (got ${g1!.total_rejections})`);
@@ -122,46 +122,46 @@ check(gNoVariant!.institution_kind === null && gNoVariant!.is_active === false, 
 check(gNoVariant!.candidates.some((c) => c.kind === 'mention' && c.value === 'cachet de la mairie'), 'candidat proposé même sans variant (pour référence)');
 
 console.log('=== Application : mention ===');
-const beforeUpdated = (db.prepare('SELECT updated_at FROM doc_format_variants WHERE id = ?').get(variantId) as { updated_at: string }).updated_at;
-const applied = applyVariantSuggestion(variantId, 'mention', 'Numéro de récépissé', 1);
+const beforeUpdated = (await db.prepare('SELECT updated_at FROM doc_format_variants WHERE id = ?').get(variantId) as { updated_at: string }).updated_at;
+const applied = await applyVariantSuggestion(variantId, 'mention', 'Numéro de récépissé', 1);
 check(applied.variant.spec.required_mentions.includes('Numéro de récépissé'), 'mention ajoutée au spec du variant');
 check(applied.suggestion.kind === 'mention' && applied.suggestion.applied_by === 1, 'ligne d’audit écrite (kind + admin)');
 check(
-  (db.prepare('SELECT updated_at FROM doc_format_variants WHERE id = ?').get(variantId) as { updated_at: string }).updated_at >= beforeUpdated,
+  (await db.prepare('SELECT updated_at FROM doc_format_variants WHERE id = ?').get(variantId) as { updated_at: string }).updated_at >= beforeUpdated,
   'updated_at posé'
 );
 
 console.log('=== Application : garde-fous ===');
-function errorStatus(fn: () => unknown): number | null {
+async function errorStatus(fn: () => unknown): Promise<number | null> {
   try {
-    fn();
+    await fn();
     return null;
   } catch (err) {
     return err instanceof EnrichmentError ? err.status : null;
   }
 }
 check(
-  errorStatus(() => applyVariantSuggestion(variantId, 'mention', 'Numéro de récépissé', 1)) === 409,
+  await errorStatus(async () => await applyVariantSuggestion(variantId, 'mention', 'Numéro de récépissé', 1)) === 409,
   'mention déjà présente → 409'
 );
-check(errorStatus(() => applyVariantSuggestion(variantId, 'mention', '   ', 1)) === 400, 'valeur vide → 400');
-check(errorStatus(() => applyVariantSuggestion(variantId, 'bogus' as EnrichmentKind, 'x', 1)) === 400, 'kind invalide → 400');
-check(errorStatus(() => applyVariantSuggestion(999999, 'mention', 'x', 1)) === 404, 'variant inconnu → 404');
+check(await errorStatus(async () => await applyVariantSuggestion(variantId, 'mention', '   ', 1)) === 400, 'valeur vide → 400');
+check(await errorStatus(async () => await applyVariantSuggestion(variantId, 'bogus' as EnrichmentKind, 'x', 1)) === 400, 'kind invalide → 400');
+check(await errorStatus(async () => await applyVariantSuggestion(999999, 'mention', 'x', 1)) === 404, 'variant inconnu → 404');
 check(
-  errorStatus(() => applyVariantSuggestion(variantId, 'mention', 'x'.repeat(400), 1)) === 400,
+  await errorStatus(async () => await applyVariantSuggestion(variantId, 'mention', 'x'.repeat(400), 1)) === 400,
   'valeur trop longue → 400'
 );
 
 console.log('=== Application : pièce jointe, destinataire, formule ===');
-const appliedAtt = applyVariantSuggestion(variantId, 'attachment', 'Attestation de non condamnation', 1);
+const appliedAtt = await applyVariantSuggestion(variantId, 'attachment', 'Attestation de non condamnation', 1);
 check(appliedAtt.variant.spec.attachments.includes('Attestation de non condamnation'), 'pièce jointe ajoutée aux attachments');
-const appliedRec = applyVariantSuggestion(variantId, 'recipient', 'Monsieur le Directeur des Ressources Humaines', 1);
+const appliedRec = await applyVariantSuggestion(variantId, 'recipient', 'Monsieur le Directeur des Ressources Humaines', 1);
 check(appliedRec.variant.spec.recipient === 'Monsieur le Directeur des Ressources Humaines', 'destinataire remplacé');
-const appliedClose = applyVariantSuggestion(variantId, 'closing', 'Veuillez agréer mes salutations distinguées', 1);
+const appliedClose = await applyVariantSuggestion(variantId, 'closing', 'Veuillez agréer mes salutations distinguées', 1);
 check(appliedClose.variant.spec.closing === 'Veuillez agréer mes salutations distinguées', 'formule de politesse remplacée');
 
 console.log('=== already_applied (dédup spec + audit) ===');
-const after = rejectionInsights();
+const after = await rejectionInsights();
 const gAfter = after.find((g) => g.variant_id === variantId)!;
 const mentionAfter = gAfter.candidates.find((c) => c.kind === 'mention' && c.value === 'numero de recepisse');
 check(mentionAfter !== undefined && mentionAfter.already_applied === true, 'candidat mention marqué already_applied après application');
@@ -170,18 +170,18 @@ check(attachmentAfter !== undefined && attachmentAfter.already_applied === true,
 const recipientAfter = gAfter.candidates.find((c) => c.kind === 'recipient');
 check(recipientAfter === undefined || recipientAfter.already_applied === true, 'destinataire adopté non re-suggéré (ou marqué appliqué)');
 // Le variant est désormais complet : son spec contient les valeurs normalisées.
-const finalSpec = (db.prepare('SELECT spec FROM doc_format_variants WHERE id = ?').get(variantId) as { spec: string }).spec;
+const finalSpec = JSON.stringify((await db.prepare('SELECT spec FROM doc_format_variants WHERE id = ?').get(variantId) as { spec: unknown }).spec);
 check(finalSpec.includes('Numéro de récépissé') && finalSpec.includes('Attestation de non condamnation'), 'spec final persiste en base');
 
 console.log('=== Nettoyage ===');
-db.prepare('DELETE FROM documents WHERE id IN (?, ?, ?)').run(docA, docB, docC);
-db.prepare('DELETE FROM doc_format_variants WHERE id = ?').run(variantId);
+await db.prepare('DELETE FROM documents WHERE id IN (?, ?, ?)').run(docA, docB, docC);
+await db.prepare('DELETE FROM doc_format_variants WHERE id = ?').run(variantId);
 check(
-  (db.prepare('SELECT COUNT(*) c FROM variant_suggestions WHERE variant_id = ?').get(variantId) as { c: number }).c === 0,
+  (await db.prepare('SELECT COUNT(*) c FROM variant_suggestions WHERE variant_id = ?').get(variantId) as { c: number }).c === 0,
   'suggestions supprimées en cascade avec le variant'
 );
 check(
-  (db.prepare("SELECT COUNT(*) c FROM documents WHERE title = 'Test enrichissement'").get() as { c: number }).c === 0,
+  (await db.prepare("SELECT COUNT(*) c FROM documents WHERE title = 'Test enrichissement'").get() as { c: number }).c === 0,
   'documents de test supprimés (remises en cascade)'
 );
 

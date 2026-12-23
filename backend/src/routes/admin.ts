@@ -99,14 +99,14 @@ router.post('/document-types', async (req: Request, res: Response) => {
     description: d.description,
     category: d.category,
     icon: d.icon,
-    regions: JSON.stringify(d.regions),
-    countries: JSON.stringify(d.countries),
+    regions: d.regions,
+    countries: d.countries,
     credits_cost: d.credits_cost,
-    fields: JSON.stringify(d.fields),
+    fields: d.fields,
     system_prompt: d.system_prompt,
     output_format: d.output_format,
     template: d.template,
-    template_config: JSON.stringify(normalizeTemplateConfig(d.template_config, d.template)),
+    template_config: normalizeTemplateConfig(d.template_config, d.template),
     language: d.language,
     writer_agent_id: d.writer_agent_id ?? null,
     reviewer_agent_id: d.reviewer_agent_id ?? null,
@@ -155,14 +155,14 @@ router.patch('/document-types/:id', async (req: Request, res: Response) => {
     description: merged.description,
     category: merged.category,
     icon: merged.icon,
-    regions: JSON.stringify(merged.regions),
-    countries: JSON.stringify(merged.countries),
+    regions: merged.regions,
+    countries: merged.countries,
     credits_cost: merged.credits_cost,
-    fields: JSON.stringify(merged.fields),
+    fields: merged.fields,
     system_prompt: merged.system_prompt,
     output_format: merged.output_format,
     template: merged.template,
-    template_config: JSON.stringify(merged.template_config),
+    template_config: merged.template_config,
     language: merged.language,
     writer_agent_id: merged.writer_agent_id ?? null,
     reviewer_agent_id: merged.reviewer_agent_id ?? null,
@@ -511,7 +511,7 @@ router.patch('/settings', async (req: Request, res: Response) => {
 function parseFormatVariantRow(row: Record<string, unknown>) {
   let spec: unknown = {};
   try {
-    spec = JSON.parse(String(row.spec));
+    spec = typeof row.spec === 'string' ? JSON.parse(row.spec) : row.spec;
   } catch {
     /* spec corrompue → défauts */
   }
@@ -580,7 +580,7 @@ router.post('/format-variants', async (req: Request, res: Response) => {
     country: v.country ?? null,
     region: v.region ?? null,
     institution_kind: v.institution_kind,
-    spec: JSON.stringify(normalizeFormatVariant(v.spec)),
+    spec: normalizeFormatVariant(v.spec),
     verified: v.verified,
     source_url: v.source_url ?? null,
     notes: v.notes,
@@ -601,13 +601,13 @@ router.patch('/format-variants/:id', async (req: Request, res: Response) => {
     const dtExists = await db.select({ id: documentTypes.id }).from(documentTypes).where(eq(documentTypes.id, v.document_type_id)).limit(1);
     if (!dtExists[0]) return res.status(404).json({ error: 'Type de document introuvable' });
   }
-  const rawSpec = v.spec !== undefined ? JSON.stringify(normalizeFormatVariant(v.spec)) : String(current[0].spec ?? '{}');
+  const spec = v.spec !== undefined ? normalizeFormatVariant(v.spec) : current[0].spec;
   await db.update(docFormatVariants).set({
     document_type_id: v.document_type_id ?? current[0].document_type_id,
     country: v.country !== undefined ? v.country : current[0].country,
     region: v.region !== undefined ? v.region : current[0].region,
     institution_kind: v.institution_kind ?? current[0].institution_kind,
-    spec: rawSpec,
+    spec,
     verified: v.verified !== undefined ? (v.verified) : current[0].verified,
     source_url: v.source_url !== undefined ? v.source_url : current[0].source_url,
     notes: v.notes ?? current[0].notes,

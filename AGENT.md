@@ -31,9 +31,9 @@ Autres scripts racine : `npm run build`, `npm start` (API seule), `npm run lint`
 
 ### Vérification des changements
 
-Il n'y a **pas de suite de tests** dans le projet. La vérification se fait par typecheck :
-
 ```bash
+npm --prefix backend test                  # suites verify*.ts + test/*.test.ts, une base PostgreSQL jetable par suite
+npm --prefix backend run typecheck:tests   # typecheck de src, scripts et test
 npm --prefix backend run typecheck    # = tsc --noEmit
 npm --prefix frontend run lint        # = tsc --noEmit (avec noUnusedLocals/noUnusedParameters)
 npm --prefix backend run build        # compile vers backend/dist
@@ -153,8 +153,8 @@ Le portail B2B utilise une authentification par clé API Bearer (séparée de l'
 
 ### Conventions frontend tenant
 
-- **Auth** : clé API stockée en `localStorage` (`afrodocs_tenant_api_key`), envoyée en header `Authorization: Bearer`
-- **Session** : infos tenant + user en `localStorage` (`afrodocs_tenant`, `afrodocs_tenant_user`)
+- **Auth** : clé API stockée en `localStorage` (`binndi_tenant_api_key`), envoyée en header `Authorization: Bearer`
+- **Session** : infos tenant + user en `localStorage` (`binndi_tenant`, `binndi_tenant_user`)
 - **Isolation UI** : le portail tenant est séparé du consumer (pas de Navbar partagée, layout dédié)
 - **Composants UI** : réutilise `Button`, `Field`, `Card`, `Modal`, `Toast` existants
 
@@ -387,7 +387,7 @@ Logger structuré **pino** (Phase 3 sécurité) — remplace tous les `console.l
 src/
 ├── main.tsx           # Bootstrap : BrowserRouter + AuthProvider + ToastProvider + i18n
 ├── App.tsx            # Routes + Protected (auth/admin) + Shell (Navbar/Footer)
-├── i18n.ts            # i18next fr/en, persistance localStorage 'afrodocs-lang'
+├── i18n.ts            # i18next fr/en, persistance localStorage 'binndi-lang'
 ├── locales/           # fr.json, en.json (traductions UI)
 ├── lib/
 │   ├── api.ts         # Client fetch : getToken/setToken, ApiError, api.get/post/put/patch/del, downloadFile
@@ -411,7 +411,7 @@ src/
 
 - **Import sans extension** : `import App from './App'` (pas de `.tsx`/`.js`). `moduleResolution: bundler` + `allowImportingTsExtensions`.
 - **Routes** (voir `App.tsx`) : `/`, `/login`, `/register`, `/pricing` publics ; `/dashboard`, `/documents`, `/documents/new`, `/documents/:id`, `/profile` protégés ; `/admin` (et sous-routes `users`, `document-types`, `agents`, `providers`, `packages`, `currencies`, `settings`) réservé admin via `<Protected admin>`.
-- **État global** : `useAuth()` depuis `lib/store.tsx` pour l'utilisateur, les réglages et la config publique. Le token est stocké dans `localStorage` (`afrodocs_token`) ; tout `401` déclenche l'événement `afrodocs:unauthorized` qui déconnecte.
+- **État global** : `useAuth()` depuis `lib/store.tsx` pour l'utilisateur, les réglages et la config publique. Le token est stocké dans `localStorage` (`binndi_token`) ; tout `401` déclenche l'événement `binndi:unauthorized` qui déconnecte.
 - **Traductions UI** : i18next (`useTranslation`), clés dans `locales/{fr,en}.json`. Le switch de langue est dans `components/ui/LangSwitcher.tsx`.
 - **Traductions des données DB** : les libellés venant de la base (types de documents, champs, options, pays, agents, packs) ne sont PAS dans i18next — ils passent par `trDb.ts` (`trDb`, `trDbField`, `trDbOpt`, `trDbCat`, `trDbDesc`, `trDbHelp`, `trDbPh`, `trDbBadge`, `trDbStatus`). Pour traduire une nouvelle chaîne DB en anglais, ajouter l'entrée dans le dictionnaire `DICT` de `trDb.ts`. La langue française renvoie la chaîne telle quelle.
 - **Style** : Tailwind avec la palette custom du `tailwind.config.js` (`forest`, `sand`, `clay`, `gold`, `ink`), polices Fraunces/Manrope. Icônes : `lucide-react`. Utiliser les classes du thème existant plutôt que d'en créer de nouvelles.
@@ -432,7 +432,7 @@ src/
 |---|---|---|
 | `PORT` | `3001` | Port de l'API |
 | `HOST` | `0.0.0.0` | Interface d'écoute |
-| `DATABASE_URL` | `postgresql://afrodocs:afrodocs@localhost:5432/afrodocs` | Chaîne de connexion PostgreSQL |
+| `DATABASE_URL` | `postgresql://binndi:binndi@localhost:5432/binndi` | Chaîne de connexion PostgreSQL |
 | `DATA_ENCRYPTION_KEY` | — (dev sans chiffrement) | Clé hex 32 octets pour le chiffrement AES-256-GCM des secrets |
 | `JWT_SECRET` | valeur de dev | Secret JWT (à changer en prod) |
 | `JWT_EXPIRES_IN` | `7d` | Durée de validité du token |
@@ -445,7 +445,9 @@ Les **clés API des fournisseurs IA** ne se configurent PAS par variables d'envi
 
 - **Extensions `.js` dans les imports backend** : le plus gros piège du projet ; oublier l'extension casse le build NodeNext.
 - **JSON en base** : colonnes `jsonb`, Drizzle lit et écrit des objets directement. Certaines routes gardent un `typeof x === 'string' ? JSON.parse(x) : x` hérité de SQLite : c'est inoffensif, mais inutile dans le nouveau code.
-- **Pas de tests fonctionnels opérationnels** : les suites `scripts/verify*.ts` et la CI utilisent encore SQLite (`db.prepare`, `DB_PATH`) et **ne fonctionnent plus** depuis la migration : elles sont à porter vers Drizzle. En attendant, vérifier avec les typechecks (`npm --prefix backend run typecheck`, `npm --prefix frontend run lint`), **et tester les routes modifiées à l'exécution** : le typecheck ne détecte ni les promesses non attendues ni le SQL invalide.
+- **Tests** : `npm --prefix backend test` avant tout commit touchant au backend. Un parcours d'argent ou une route modifiée doit avoir son cas dans `backend/test/`.
+- **Écrire du `jsonb`** : passer l'objet, jamais `JSON.stringify(...)`. Drizzle encode déjà : une chaîne serait encodée deux fois et invisible pour `->>` et `||`.
+- **Paiements** : toute issue K-PAY passe par `settlePayment` (`services/payment.ts`), qui crédite une seule fois. Ne jamais créditer un achat ailleurs. `PUBLIC_URL` est nécessaire en production.
 - **Ne jamais confondre un import de table et une variable locale** : `res.json({ providers })` a renvoyé l'objet table Drizzle au lieu de la liste (structure circulaire → crash). Nommer les résultats différemment des tables (`providersList`).
 - **Frontend strict** : `noUnusedLocals`/`noUnusedParameters` — supprimer tout code mort, sinon le typecheck échoue.
 - **Le seed s'exécute à chaque démarrage** : ne pas le rendre destructif ; les blocs sont gardés par des comptages de lignes.

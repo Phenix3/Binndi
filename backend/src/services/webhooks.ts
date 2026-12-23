@@ -46,7 +46,7 @@ export async function dispatchWebhook(
   const insertResult = await db.insert(webhookDeliveries).values({
     tenant_id: tenantId,
     event,
-    payload: payloadStr,
+    payload,
     status: 'pending',
     attempts: 0,
   }).returning({ id: webhookDeliveries.id });
@@ -76,9 +76,9 @@ async function attemptWebhookDelivery(
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'X-Afrodocs-Signature': `sha256=${signature}`,
-        'X-Afrodocs-Event': 'webhook',
-        'User-Agent': 'AfroDocs-Webhook/1.0',
+        'X-Binndi-Signature': `sha256=${signature}`,
+        'X-Binndi-Event': 'webhook',
+        'User-Agent': 'Binndi-Webhook/1.0',
       },
       body: payload,
       signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
@@ -150,9 +150,10 @@ export async function replayWebhookDelivery(deliveryId: number, tenantId: number
   // Remettre en pending et rejouer
   await db.update(webhookDeliveries).set({ status: 'pending', attempts: 0, last_error: null, last_attempt_at: null }).where(eq(webhookDeliveries.id, deliveryId));
 
-  const signature = signWebhookPayload(t.webhook_secret, String(row[0].payload));
+  const payloadStr = JSON.stringify(row[0].payload);
+  const signature = signWebhookPayload(t.webhook_secret, payloadStr);
 
-  attemptWebhookDelivery(deliveryId, t.webhook_url, signature, String(row[0].payload), 0).catch((e) => {
+  attemptWebhookDelivery(deliveryId, t.webhook_url, signature, payloadStr, 0).catch((e) => {
     log.error({ deliveryId, error: e instanceof Error ? e.message : String(e) }, 'Replay de webhook échoué.');
   });
 

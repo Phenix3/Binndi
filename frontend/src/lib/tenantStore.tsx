@@ -25,13 +25,13 @@ export function TenantAuthProvider({ children }: { children: React.ReactNode }) 
 
   useEffect(() => {
     // Restaurer la session depuis localStorage au montage.
-    const key = localStorage.getItem('afrodocs_tenant_api_key');
-    const rawTenant = localStorage.getItem('afrodocs_tenant');
+    const key = localStorage.getItem('binndi_tenant_api_key');
+    const rawTenant = localStorage.getItem('binndi_tenant');
     if (key && rawTenant) {
       try {
         setApiKey(key);
         setTenant(JSON.parse(rawTenant));
-        setUser(JSON.parse(localStorage.getItem('afrodocs_tenant_user') ?? 'null'));
+        setUser(JSON.parse(localStorage.getItem('binndi_tenant_user') ?? 'null'));
       } catch {
         /* ignore — session invalide */
       }
@@ -48,18 +48,18 @@ export function TenantAuthProvider({ children }: { children: React.ReactNode }) 
     setUser(data.user);
     setTenant(data.tenant);
     setApiKey(data.apiKey);
-    localStorage.setItem('afrodocs_tenant_api_key', data.apiKey);
-    localStorage.setItem('afrodocs_tenant', JSON.stringify(data.tenant));
-    localStorage.setItem('afrodocs_tenant_user', JSON.stringify(data.user));
+    localStorage.setItem('binndi_tenant_api_key', data.apiKey);
+    localStorage.setItem('binndi_tenant', JSON.stringify(data.tenant));
+    localStorage.setItem('binndi_tenant_user', JSON.stringify(data.user));
   }, []);
 
   const logout = useCallback(() => {
     setUser(null);
     setTenant(null);
     setApiKey(null);
-    localStorage.removeItem('afrodocs_tenant_api_key');
-    localStorage.removeItem('afrodocs_tenant');
-    localStorage.removeItem('afrodocs_tenant_user');
+    localStorage.removeItem('binndi_tenant_api_key');
+    localStorage.removeItem('binndi_tenant');
+    localStorage.removeItem('binndi_tenant_user');
   }, []);
 
   const value: TenantAuthState = { user, tenant, apiKey, loading, login, logout };

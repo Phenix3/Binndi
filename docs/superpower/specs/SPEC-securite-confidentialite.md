@@ -8,7 +8,7 @@ Dépend de : audit interne (août 2026) · Pas de dépendance fonctionnelle — 
 
 ## Overview
 
-AfroDocs fonctionne avec un socle fonctionnel solide (auth JWT, bcrypt, Helmet, CORS, validation Zod, harness de rework verrouillé) mais l'audit de sécurité identifie **49 points de contrôle** dont **6 critiques** et **16 moyens** nécessitant des correctifs. Les risques majeurs sont :
+Binndi fonctionne avec un socle fonctionnel solide (auth JWT, bcrypt, Helmet, CORS, validation Zod, harness de rework verrouillé) mais l'audit de sécurité identifie **49 points de contrôle** dont **6 critiques** et **16 moyens** nécessitant des correctifs. Les risques majeurs sont :
 
 1. **Brute-force login** : aucun rate limiting sur `/api/auth/login` — 1000 tentatives/minute possibles.
 2. **Vol de session XSS** : JWT stocké dans `localStorage` (vulnérable aux attaques XSS).
@@ -217,7 +217,7 @@ router.get('/export', requireAuth, async (req, res) => {
   };
 
   res.setHeader('Content-Type', 'application/json');
-  res.setHeader('Content-Disposition', `attachment; filename="afrodocs-export-${userId}-${Date.now()}.json"`);
+  res.setHeader('Content-Disposition', `attachment; filename="binndi-export-${userId}-${Date.now()}.json"`);
   res.json(exportData);
 });
 ```
@@ -258,7 +258,7 @@ export function debitUserAtomic(userId: number, amount: number, description: str
 ```ts
 // Frontend : api.ts — suppression du token du localStorage
 // Au login/register, le backend set un cookie :
-res.cookie('afrodocs_token', token, {
+res.cookie('binndi_token', token, {
   httpOnly: true,
   secure: true,           // HTTPS uniquement
   sameSite: 'strict',
@@ -268,7 +268,7 @@ res.cookie('afrodocs_token', token, {
 // Backend : middleware/auth.ts — lire le cookie
 function extractToken(req: Request): string | null {
   // Cookie d'abord
-  const cookieToken = req.cookies?.afrodocs_token;
+  const cookieToken = req.cookies?.binndi_token;
   if (cookieToken) return cookieToken;
   // Fallback Authorization header (pour API mobile)
   const header = req.headers.authorization;
@@ -342,7 +342,7 @@ try {
 
 **Problème** : les données utilisateur sont envoyées à OpenAI/Anthropic sans DPA documenté.
 
-**Solution** : créer un document `docs/DPA-afrodocs.md` qui liste :
+**Solution** : créer un document `docs/DPA-binndi.md` qui liste :
 - Les données envoyées (noms, adresses, contenus de documents)
 - Les finalités (génération de documents administratifs)
 - Les mesures de sécurité (chiffrement en transit, pas de stockage côté provider)

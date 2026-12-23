@@ -7,7 +7,7 @@
  * Cas 12-15 : opérations DB (idempotence, crédit, webhook).
  */
 import crypto from 'node:crypto';
-import { db } from '../src/db.js';
+import { db } from './lib/testDb.js';
 import {
   resolveProvider,
   verifyKpaySignature,
@@ -40,33 +40,33 @@ const TEST_WEBHOOK_SECRET = 'test_webhook_secret_verify_payment';
 // Ensure settings exist for payment. INSERT OR IGNORE = jamais de clobber d'une
 // config réelle (ex. base de dev) ; sur une base neuve (CI), les valeurs de test
 // sont posées — y compris kpay_webhook_secret, absent du seed (chaîne vide).
-db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('kpay_enabled', '1')").run();
-db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('payment_mode', 'sandbox')").run();
-db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('kpay_api_key', 'test_key')").run();
-db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('kpay_username', 'test_user')").run();
-db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('kpay_password', 'test_pass')").run();
-db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('kpay_retailer_id', 'retailer_123')").run();
-db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('kpay_webhook_secret', ?)").run(TEST_WEBHOOK_SECRET);
+await db.prepare("INSERT INTO settings (key, value) VALUES ('kpay_enabled', '1') ON CONFLICT (key) DO NOTHING").run();
+await db.prepare("INSERT INTO settings (key, value) VALUES ('payment_mode', 'sandbox') ON CONFLICT (key) DO NOTHING").run();
+await db.prepare("INSERT INTO settings (key, value) VALUES ('kpay_api_key', 'test_key') ON CONFLICT (key) DO NOTHING").run();
+await db.prepare("INSERT INTO settings (key, value) VALUES ('kpay_username', 'test_user') ON CONFLICT (key) DO NOTHING").run();
+await db.prepare("INSERT INTO settings (key, value) VALUES ('kpay_password', 'test_pass') ON CONFLICT (key) DO NOTHING").run();
+await db.prepare("INSERT INTO settings (key, value) VALUES ('kpay_retailer_id', 'retailer_123') ON CONFLICT (key) DO NOTHING").run();
+await db.prepare("INSERT INTO settings (key, value) VALUES ('kpay_webhook_secret', ?) ON CONFLICT (key) DO NOTHING").run(TEST_WEBHOOK_SECRET);
 
 // Le secret de test DOIT être celui-ci pour signer les cas 14-15 : on sauvegarde la
 // valeur éventuellement configurée (chiffrement AES transparent — la chaîne `enc:...`
 // round-trige telle quelle) et on la restaure dans le cleanup final.
-const prevWebhookSecret = (db.prepare("SELECT value FROM settings WHERE key = 'kpay_webhook_secret'").get() as { value: string } | undefined)?.value ?? null;
-db.prepare("UPDATE settings SET value = ? WHERE key = 'kpay_webhook_secret'").run(TEST_WEBHOOK_SECRET);
+const prevWebhookSecret = (await db.prepare("SELECT value FROM settings WHERE key = 'kpay_webhook_secret'").get() as { value: string } | undefined)?.value ?? null;
+await db.prepare("UPDATE settings SET value = ? WHERE key = 'kpay_webhook_secret'").run(TEST_WEBHOOK_SECRET);
 
 // Ensure test user exists
-const testUser = db.prepare("SELECT id FROM users WHERE email = 'test-payment@example.com'").get() as { id: number } | undefined;
+const testUser = await db.prepare("SELECT id FROM users WHERE email = 'test-payment@example.com'").get() as { id: number } | undefined;
 let testUserId = testUser?.id;
 if (!testUserId) {
-  const info = db.prepare("INSERT INTO users (email, name, password_hash, role, credits) VALUES ('test-payment@example.com', 'Test User', 'hash', 'user', 0)").run();
+  const info = await db.prepare("INSERT INTO users (email, name, password_hash, role, credits) VALUES ('test-payment@example.com', 'Test User', 'hash', 'user', 0)").run();
   testUserId = Number(info.lastInsertRowid);
 }
 
 // Ensure test package exists
-const testPkg = db.prepare("SELECT id FROM credit_packages WHERE name = 'Test Package'").get() as { id: number } | undefined;
+const testPkg = await db.prepare("SELECT id FROM credit_packages WHERE name = 'Test Package'").get() as { id: number } | undefined;
 let testPkgId = testPkg?.id;
 if (!testPkgId) {
-  const info = db.prepare("INSERT INTO credit_packages (name, description, credits, price, is_active) VALUES ('Test Package', 'Test', 50, 1000, 1)").run();
+  const info = await db.prepare("INSERT INTO credit_packages (name, description, credits, price, is_active) VALUES ('Test Package', 'Test', 50, 1000, true)").run();
   testPkgId = Number(info.lastInsertRowid);
 }
 
@@ -162,34 +162,34 @@ console.log('— Cas 11 : getPaymentMethod —');
 console.log('— Cas 12 : getPaymentStatus commande existante —');
 {
   // Create a test payment order
-  const info = db.prepare(
+  const info = await db.prepare(
     `INSERT INTO payment_orders (user_id, package_id, amount, currency, phone_number, status)
      VALUES (?, ?, 1000, 'XAF', '+237690001234', 'pending')`
   ).run(testUserId, testPkgId);
   const orderId = Number(info.lastInsertRowid);
 
-  const status = getPaymentStatus(orderId, testUserId);
+  const status = await getPaymentStatus(orderId, testUserId);
   check(status !== null, 'status non null');
   check(status?.status === 'pending', `status pending (got ${status?.status})`);
   check(status?.amount === 1000, `amount 1000 (got ${status?.amount})`);
 
   // Cleanup
-  db.prepare('DELETE FROM payment_orders WHERE id = ?').run(orderId);
+  await db.prepare('DELETE FROM payment_orders WHERE id = ?').run(orderId);
 }
 
 console.log('— Cas 13 : getPaymentStatus commande d\'un autre user → null —');
 {
-  const info = db.prepare(
+  const info = await db.prepare(
     `INSERT INTO payment_orders (user_id, package_id, amount, currency, phone_number, status)
      VALUES (?, ?, 1000, 'XAF', '+237690001234', 'pending')`
   ).run(testUserId, testPkgId);
   const orderId = Number(info.lastInsertRowid);
 
-  const status = getPaymentStatus(orderId, testUserId + 999);
+  const status = await getPaymentStatus(orderId, testUserId + 999);
   check(status === null, 'null pour autre user');
 
   // Cleanup
-  db.prepare('DELETE FROM payment_orders WHERE id = ?').run(orderId);
+  await db.prepare('DELETE FROM payment_orders WHERE id = ?').run(orderId);
 }
 
 // ──────────────────────────────────────────────────────────────────
@@ -200,14 +200,14 @@ console.log('— Cas 14 : webhook succeeded → crédit —');
 {
   // Create a test payment order
   const refId = `AFD${testUserId}${Date.now()}TEST14`;
-  const info = db.prepare(
+  const info = await db.prepare(
     `INSERT INTO payment_orders (user_id, package_id, amount, currency, phone_number, status, kpay_payment_id)
      VALUES (?, ?, 1000, 'XAF', '+237690001234', 'processing', ?)`
   ).run(testUserId, testPkgId, refId);
   const orderId = Number(info.lastInsertRowid);
 
   // Get initial credits
-  const initialCredits = (db.prepare('SELECT credits FROM users WHERE id = ?').get(testUserId) as { credits: number }).credits;
+  const initialCredits = (await db.prepare('SELECT credits FROM users WHERE id = ?').get(testUserId) as { credits: number }).credits;
 
   // Simulate webhook payload
   const webhookPayload = JSON.stringify({
@@ -227,36 +227,36 @@ console.log('— Cas 14 : webhook succeeded → crédit —');
   check(result.orderId === orderId, `orderId ${orderId} (got ${result.orderId})`);
 
   // Check order status
-  const order = db.prepare('SELECT * FROM payment_orders WHERE id = ?').get(orderId) as { status: string; paid_at: string | null };
+  const order = await db.prepare('SELECT * FROM payment_orders WHERE id = ?').get(orderId) as { status: string; paid_at: string | null };
   check(order.status === 'succeeded', `order status succeeded (got ${order.status})`);
   check(order.paid_at !== null, 'paid_at set');
 
   // Check credits increased
-  const finalCredits = (db.prepare('SELECT credits FROM users WHERE id = ?').get(testUserId) as { credits: number }).credits;
+  const finalCredits = (await db.prepare('SELECT credits FROM users WHERE id = ?').get(testUserId) as { credits: number }).credits;
   check(finalCredits === initialCredits + 50, `credits ${initialCredits + 50} (got ${finalCredits})`);
 
   // Check transaction recorded
-  const txn = db.prepare("SELECT * FROM transactions WHERE reference = ?").get(refId) as { amount: number; type: string } | undefined;
+  const txn = await db.prepare("SELECT * FROM transactions WHERE reference = ?").get(refId) as { amount: number; type: string } | undefined;
   check(txn !== undefined, 'transaction enregistrée');
   check(txn?.amount === 50, `transaction amount 50 (got ${txn?.amount})`);
   check(txn?.type === 'purchase', `transaction type purchase (got ${txn?.type})`);
 
   // Cleanup
-  db.prepare('DELETE FROM payment_orders WHERE id = ?').run(orderId);
-  db.prepare("DELETE FROM transactions WHERE reference = ?").run(refId);
-  db.prepare('UPDATE users SET credits = ? WHERE id = ?').run(initialCredits, testUserId);
+  await db.prepare('DELETE FROM payment_orders WHERE id = ?').run(orderId);
+  await db.prepare("DELETE FROM transactions WHERE reference = ?").run(refId);
+  await db.prepare('UPDATE users SET credits = ? WHERE id = ?').run(initialCredits, testUserId);
 }
 
 console.log('— Cas 15 : webhook failed → pas de crédit —');
 {
   const refId = `AFD${testUserId}${Date.now()}TEST15`;
-  const info = db.prepare(
+  const info = await db.prepare(
     `INSERT INTO payment_orders (user_id, package_id, amount, currency, phone_number, status, kpay_payment_id)
      VALUES (?, ?, 1000, 'XAF', '+237690001234', 'processing', ?)`
   ).run(testUserId, testPkgId, refId);
   const orderId = Number(info.lastInsertRowid);
 
-  const initialCredits = (db.prepare('SELECT credits FROM users WHERE id = ?').get(testUserId) as { credits: number }).credits;
+  const initialCredits = (await db.prepare('SELECT credits FROM users WHERE id = ?').get(testUserId) as { credits: number }).credits;
 
   const webhookPayload = JSON.stringify({
     tid: 'TID123456',
@@ -272,14 +272,14 @@ console.log('— Cas 15 : webhook failed → pas de crédit —');
 
   check(result.handled === true, 'handled true');
 
-  const order = db.prepare('SELECT * FROM payment_orders WHERE id = ?').get(orderId) as { status: string };
+  const order = await db.prepare('SELECT * FROM payment_orders WHERE id = ?').get(orderId) as { status: string };
   check(order.status === 'failed', `order status failed (got ${order.status})`);
 
-  const finalCredits = (db.prepare('SELECT credits FROM users WHERE id = ?').get(testUserId) as { credits: number }).credits;
+  const finalCredits = (await db.prepare('SELECT credits FROM users WHERE id = ?').get(testUserId) as { credits: number }).credits;
   check(finalCredits === initialCredits, `credits inchangées (got ${finalCredits})`);
 
   // Cleanup
-  db.prepare('DELETE FROM payment_orders WHERE id = ?').run(orderId);
+  await db.prepare('DELETE FROM payment_orders WHERE id = ?').run(orderId);
 }
 
 // ──────────────────────────────────────────────────────────────────
@@ -299,16 +299,16 @@ console.log('— Cas 16 : generateRefId est unique —');
 // ──────────────────────────────────────────────────────────────────
 
 // Remove test data
-db.prepare("DELETE FROM payment_orders WHERE user_id = ?").run(testUserId);
-db.prepare("DELETE FROM transactions WHERE user_id = ? AND description LIKE '%Test Package%'").run(testUserId);
-db.prepare("DELETE FROM users WHERE email = 'test-payment@example.com'").run();
-db.prepare("DELETE FROM credit_packages WHERE name = 'Test Package'").run();
+await db.prepare("DELETE FROM payment_orders WHERE user_id = ?").run(testUserId);
+await db.prepare("DELETE FROM transactions WHERE user_id = ? AND description LIKE '%Test Package%'").run(testUserId);
+await db.prepare("DELETE FROM users WHERE email = 'test-payment@example.com'").run();
+await db.prepare("DELETE FROM credit_packages WHERE name = 'Test Package'").run();
 
 // Restaurer le secret webhook d'origine (ligne créée par ce run si absente avant).
 if (prevWebhookSecret === null) {
-  db.prepare("DELETE FROM settings WHERE key = 'kpay_webhook_secret'").run();
+  await db.prepare("DELETE FROM settings WHERE key = 'kpay_webhook_secret'").run();
 } else {
-  db.prepare("UPDATE settings SET value = ? WHERE key = 'kpay_webhook_secret'").run(prevWebhookSecret);
+  await db.prepare("UPDATE settings SET value = ? WHERE key = 'kpay_webhook_secret'").run(prevWebhookSecret);
 }
 
 // ──────────────────────────────────────────────────────────────────

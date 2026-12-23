@@ -30,10 +30,10 @@ export default function TenantLayout() {
         <div className="px-4 py-4">
           <NavLink to="/tenant" className="flex items-center gap-2.5">
             <span className="grid h-9 w-9 place-items-center rounded-xl bg-forest-800 shadow-card">
-              <span className="font-display text-lg font-semibold text-sand-50">A</span>
+              <span className="font-display text-lg font-semibold text-sand-50">B</span>
             </span>
             <span className="font-display text-xl font-semibold tracking-tight text-forest-900">
-              Afro<span className="text-clay-500">Docs</span>
+              Binn<span className="text-clay-500">di</span>
             </span>
           </NavLink>
           {tenant && (

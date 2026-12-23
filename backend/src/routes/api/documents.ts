@@ -64,7 +64,7 @@ router.post('/', async (req, res) => {
     title: docTitle,
     country: country ?? null,
     region: region ?? null,
-    data: JSON.stringify(data),
+    data,
     language,
     tenant_id: tenantId,
     status: 'draft',

@@ -21,10 +21,10 @@ import { buildAdminUserWarnedMail, buildAdminGraceExpiryMail } from '../src/serv
 let failed = 0;
 let total = 0;
 
-function check(name: string, fn: () => void) {
+async function check(name: string, fn: () => unknown): Promise<void> {
   total += 1;
   try {
-    fn();
+    await fn();
     console.log(`[OK  ] ${name}`);
   } catch (err) {
     failed += 1;
@@ -79,46 +79,46 @@ const GENERIC_DOC = [
 
 // ---- Parsing de l'enveloppe JSON -------------------------------------------------
 
-check('accepte une réponse JSON valide', () => {
+await check('accepte une réponse JSON valide', () => {
   const r = parseReworkResponse('{"accepted": true, "reason": "", "content": "::sender\\nA\\n::\\n::body\\nB\\n::"}');
   if (!r.accepted || !r.content.includes('::body')) throw new Error('contenu non restitué');
 });
 
-check('tolère les blocs de code autour du JSON', () => {
+await check('tolère les blocs de code autour du JSON', () => {
   const r = parseReworkResponse('```json\n{"accepted": true, "content": "x"}\n```');
   if (!r.accepted) throw new Error('refus inattendu');
 });
 
-check('refuse une demande hors périmètre (accepted=false + reason)', () => {
+await check('refuse une demande hors périmètre (accepted=false + reason)', () => {
   const r = parseReworkResponse('{"accepted": false, "reason": "Demande sans rapport avec le document.", "content": ""}');
   if (r.accepted) throw new Error('acceptation inattendue');
   if (!r.reason.includes('sans rapport')) throw new Error('reason non restituée');
 });
 
-check('rejette le JSON mal formé', () => {
+await check('rejette le JSON mal formé', () => {
   expectError(() => parseReworkResponse('ceci n’est pas du JSON'), AiError);
 });
 
-check('rejette une réponse sans champ accepted', () => {
+await check('rejette une réponse sans champ accepted', () => {
   expectError(() => parseReworkResponse('{"content": "x"}'), AiError, 'accepted');
 });
 
-check('rejette une réponse acceptée sans contenu', () => {
+await check('rejette une réponse acceptée sans contenu', () => {
   expectError(() => parseReworkResponse('{"accepted": true, "content": ""}'), AiError, 'content');
 });
 
-check('rejette une réponse refusée sans reason', () => {
+await check('rejette une réponse refusée sans reason', () => {
   expectError(() => parseReworkResponse('{"accepted": false}'), AiError, 'reason');
 });
 
 // ---- Validation structurelle -----------------------------------------------------
 
-check('valide un document lettre complet', () => {
+await check('valide un document lettre complet', () => {
   const err = validateReworkContent(LETTER_DOC, 'letter');
   if (err) throw new Error(err);
 });
 
-check('rejette une lettre sans section subject', () => {
+await check('rejette une lettre sans section subject', () => {
   const broken = LETTER_DOC.replace(/::subject\n[\s\S]*?\n::\n/, '');
   expectError(() => {
     const err = validateReworkContent(broken, 'letter');
@@ -126,7 +126,7 @@ check('rejette une lettre sans section subject', () => {
   }, Error, 'subject');
 });
 
-check('rejette une lettre avec texte hors sections', () => {
+await check('rejette une lettre avec texte hors sections', () => {
   const noisy = `${LETTER_DOC}\nVoici votre document modifié.`;
   expectError(() => {
     const err = validateReworkContent(noisy, 'letter');
@@ -134,19 +134,19 @@ check('rejette une lettre avec texte hors sections', () => {
   }, Error, 'hors des sections');
 });
 
-check('valide un document générique sans marqueurs', () => {
+await check('valide un document générique sans marqueurs', () => {
   const err = validateReworkContent(GENERIC_DOC, 'generic');
   if (err) throw new Error(err);
 });
 
-check('rejette un document générique avec marqueurs de sections', () => {
+await check('rejette un document générique avec marqueurs de sections', () => {
   expectError(() => {
     const err = validateReworkContent('::body\nContenu\n::', 'generic');
     if (err) throw new Error(err);
   }, Error, 'marqueurs');
 });
 
-check('rejette un contenu accepté trop court (document tronqué)', () => {
+await check('rejette un contenu accepté trop court (document tronqué)', () => {
   expectError(() => {
     const err = validateReworkContent('court', 'generic');
     if (err) throw new Error(err);
@@ -155,19 +155,19 @@ check('rejette un contenu accepté trop court (document tronqué)', () => {
 
 // ---- Verrouillage du prompt ------------------------------------------------------
 
-check('le prompt système est une constante verrouillée', () => {
+await check('le prompt système est une constante verrouillée', () => {
   if (!REWORK_SYSTEM_PROMPT.includes('accepted')) throw new Error('enveloppe JSON absente du prompt');
   if (!REWORK_SYSTEM_PROMPT.includes('refuser')) throw new Error('règle de refus absente du prompt');
   if (!REWORK_SYSTEM_PROMPT.includes('::sender')) throw new Error('contrainte de structure absente du prompt');
 });
 
 // ReworkRefusedError exposé pour la route (statut 400 + modèle pour l'audit)
-check('ReworkRefusedError porte le statut 400', () => {
+await check('ReworkRefusedError porte le statut 400', () => {
   const e = new ReworkRefusedError('test');
   if (e.status !== 400) throw new Error(`statut ${e.status}`);
 });
 
-check('ReworkRefusedError conserve le modèle IA pour l\'audit', () => {
+await check('ReworkRefusedError conserve le modèle IA pour l\'audit', () => {
   const e = new ReworkRefusedError('test', 'gpt-4o-mini');
   if (e.model !== 'gpt-4o-mini') throw new Error('modèle non propagé');
   const empty = new ReworkRefusedError('test');
@@ -176,22 +176,22 @@ check('ReworkRefusedError conserve le modèle IA pour l\'audit', () => {
 
 // ---- Délai de grâce : expiration temporelle + statut intermédiaire « Averti » ----
 
-check('graceExpiresAt calcule l\'expiration (avertissement + jours)', () => {
-  const exp = graceExpiresAt('2026-08-01 10:00:00', 7);
+await check('graceExpiresAt calcule l\'expiration (avertissement + jours)', () => {
+  const exp = graceExpiresAt(new Date('2026-08-01T10:00:00Z'), 7);
   if (exp !== '2026-08-08T10:00:00.000Z') throw new Error(`expiration inattendue : ${exp}`);
 });
 
-check('graceExpiresAt renvoie null sans avertissement', () => {
+await check('graceExpiresAt renvoie null sans avertissement', () => {
   if (graceExpiresAt(null, 7) !== null) throw new Error('non null');
 });
 
-check('graceExpiresAt renvoie null si délai illimité (0 jour)', () => {
-  if (graceExpiresAt('2026-08-01 10:00:00', 0) !== null) throw new Error('non null');
+await check('graceExpiresAt renvoie null si délai illimité (0 jour)', () => {
+  if (graceExpiresAt(new Date('2026-08-01T10:00:00Z'), 0) !== null) throw new Error('non null');
 });
 
-check('sanctionStatus distingue bloqué / averti / actif', () => {
-  const future = new Date(Date.now() + 6 * 86400000).toISOString().replace('T', ' ').slice(0, 19);
-  const past = new Date(Date.now() - 10 * 86400000).toISOString().replace('T', ' ').slice(0, 19);
+await check('sanctionStatus distingue bloqué / averti / actif', () => {
+  const future = new Date(Date.now() + 6 * 86400000);
+  const past = new Date(Date.now() - 10 * 86400000);
   if (sanctionStatus({ is_active: 0, rework_warned_at: null }, 7) !== 'blocked') throw new Error('bloqué non détecté');
   if (sanctionStatus({ is_active: 1, rework_warned_at: future }, 7) !== 'warned') throw new Error('averti non détecté');
   if (sanctionStatus({ is_active: 1, rework_warned_at: past }, 7) !== 'active') throw new Error('avertissement expiré non traité');
@@ -200,7 +200,7 @@ check('sanctionStatus distingue bloqué / averti / actif', () => {
 
 // ---- Alertes administrateurs (notifications in-app + e-mail) ----
 
-check('e-mail admin « Averti » : contenu et destinataire', () => {
+await check('e-mail admin « Averti » : contenu et destinataire', () => {
   const mail = buildAdminUserWarnedMail({
     siteName: 'Binndi',
     userName: 'Jean Test',
@@ -215,7 +215,7 @@ check('e-mail admin « Averti » : contenu et destinataire', () => {
   if (!mail.text.includes('22 août 2026')) throw new Error('date d\'expiration absente');
 });
 
-check('e-mail admin « délai de grâce expirant » : date et jours restants', () => {
+await check('e-mail admin « délai de grâce expirant » : date et jours restants', () => {
   const mail = buildAdminGraceExpiryMail({
     siteName: 'Binndi',
     userName: 'Jean Test',
@@ -228,7 +228,7 @@ check('e-mail admin « délai de grâce expirant » : date et jours restants', (
   if (!mail.text.includes('dans 2 j')) throw new Error('jours restants absents');
 });
 
-check('e-mail admin « Averti » : singularité (1 refus restant)', () => {
+await check('e-mail admin « Averti » : singularité (1 refus restant)', () => {
   const mail = buildAdminUserWarnedMail({
     siteName: 'Binndi',
     userName: 'Jean Test',
