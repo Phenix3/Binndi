@@ -48,8 +48,8 @@ npm run install:all
 Créez le rôle et la base attendus par défaut (ou pointez `DATABASE_URL` vers les vôtres) :
 
 ```sql
-CREATE ROLE afrodocs WITH LOGIN PASSWORD 'afrodocs';
-CREATE DATABASE afrodocs OWNER afrodocs;
+CREATE ROLE binndi WITH LOGIN PASSWORD 'binndi';
+CREATE DATABASE binndi OWNER binndi;
 ```
 
 Au démarrage, l'API **applique automatiquement les migrations Drizzle** (`backend/drizzle/`) puis exécute le seed idempotent (admin, agents, types de documents, packs, devises, réglages).
@@ -70,7 +70,7 @@ Le backend lit un fichier `backend/.env` (voir `backend/.env.example`, document�
 | `NODE_ENV` | `development` | Active la validation des secrets au démarrage en `production` |
 | `PORT` | `3001` | Port de l'API |
 | `HOST` | `0.0.0.0` | Adresse d'écoute |
-| `DATABASE_URL` | `postgresql://afrodocs:afrodocs@localhost:5432/afrodocs` | Chaîne de connexion PostgreSQL |
+| `DATABASE_URL` | `postgresql://binndi:binndi@localhost:5432/binndi` | Chaîne de connexion PostgreSQL |
 | `JWT_SECRET` | valeur de dev | Secret JWT (**obligatoire** en production, `openssl rand -hex 32`) |
 | `JWT_EXPIRES_IN` | `7d` | Durée de validité des jetons |
 | `FRONTEND_ORIGIN` | `*` | Origines CORS autorisées (à restreindre en production) |
@@ -104,7 +104,12 @@ Le kit de déploiement VPS (systemd, Nginx/Caddy, script de sauvegarde, checklis
 
 `.github/workflows/ci.yml` exécute à chaque push/PR : typecheck backend + frontend, les suites de vérification (voir ci-dessous) et les builds backend + frontend.
 
-> ⚠️ **À migrer** : la CI et les suites `scripts/verify*.ts` utilisent encore l'ancienne base SQLite (`DB_PATH`, `db.prepare`). Elles ne fonctionnent plus depuis le passage à PostgreSQL et doivent être portées vers Drizzle avec une base PostgreSQL de test (service `postgres` dans la CI).
+```bash
+npm --prefix backend test              # toutes les suites, en parallèle
+npm --prefix backend test -- payment   # seulement celles dont le nom contient « payment »
+```
+
+Il faut un serveur PostgreSQL dont le rôle peut créer des bases (`TEST_DATABASE_URL`, défaut `postgresql://postgres@127.0.0.1:5432/postgres`). Chaque suite reçoit sa propre base jetable : aucune base existante n'est touchée. Les suites `scripts/verify*.ts` peuvent aussi être lancées seules, sur une base de test désignée par `DATABASE_URL`.
 
 ## Vérifications
 

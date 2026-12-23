@@ -194,7 +194,7 @@ export async function rejectionInsights(limit = 30): Promise<VariantEnrichmentGr
     if (!g) {
       let spec: unknown = {};
       try {
-        spec = typeof r.v_spec === 'string' ? JSON.parse(r.v_spec) : {};
+        spec = typeof r.v_spec === 'string' ? JSON.parse(r.v_spec) : r.v_spec ?? {};
       } catch {
         /* spec corrompue → défauts */
       }
@@ -296,7 +296,7 @@ export async function applyVariantSuggestion(variantId: number, kind: Enrichment
 
   let rawSpec: unknown = {};
   try {
-    rawSpec = typeof row[0].spec === 'string' ? JSON.parse(row[0].spec) : {};
+    rawSpec = typeof row[0].spec === 'string' ? JSON.parse(row[0].spec) : row[0].spec;
   } catch {
     /* spec corrompue → défauts via normalizeFormatVariant */
   }

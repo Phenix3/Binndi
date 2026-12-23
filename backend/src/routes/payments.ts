@@ -5,7 +5,7 @@ import {
   initiatePayment,
   handleKpayWebhook,
   getPaymentStatus,
-  checkKpayStatus,
+  reconcilePayment,
   listPaymentOrders,
   maskPhone,
 } from '../services/payment.js';
@@ -123,8 +123,8 @@ router.get('/:id/status', requireAuth, async (req: Request, res: Response) => {
 
 router.post('/webhook/kpay', async (req: Request, res: Response) => {
   try {
-    // Get raw body for signature verification
-    const payload = JSON.stringify(req.body);
+    // La signature porte sur les octets reçus, pas sur le JSON ré-encodé (voir app.ts).
+    const payload = (req as Request & { rawBody?: Buffer }).rawBody?.toString('utf8') ?? '';
 
     // Get signature from headers (K-PAY may send it in different headers)
     const signature =
@@ -149,7 +149,7 @@ router.post('/webhook/kpay', async (req: Request, res: Response) => {
 });
 
 // ──────────────────────────────────────────────────────────────────
-// GET /api/payments/:id/check — Manually check status with K-PAY
+// GET /api/payments/:id/check — Vérifie la commande auprès de K-PAY
 // ──────────────────────────────────────────────────────────────────
 
 router.get('/:id/check', requireAuth, async (req: Request, res: Response) => {
@@ -167,12 +167,10 @@ router.get('/:id/check', requireAuth, async (req: Request, res: Response) => {
   }
 
   try {
-    const kpayStatus = await checkKpayStatus(status.kpayRefId);
-    res.json({
-      local: status,
-      kpay: kpayStatus,
-    });
+    await reconcilePayment(orderId);
+    res.json(await getPaymentStatus(orderId, userId));
   } catch (error) {
+    log.warn({ orderId, err: (error as Error).message }, 'Vérification K-PAY impossible.');
     res.status(502).json({ error: 'Impossible de vérifier le statut auprès de K-PAY' });
   }
 });
@@ -183,8 +181,8 @@ router.get('/:id/check', requireAuth, async (req: Request, res: Response) => {
 
 router.get('/', requireAuth, async (req: Request, res: Response) => {
   const { userId } = req as Request & { userId: number };
-  const limit = parseInt(req.query.limit as string) || 20;
-  const offset = parseInt(req.query.offset as string) || 0;
+  const limit = Math.min(Math.max(Number(req.query.limit) || 20, 1), 100);
+  const offset = Math.max(Number(req.query.offset) || 0, 0);
 
   const { orders, total } = await listPaymentOrders({ userId, limit, offset });
 

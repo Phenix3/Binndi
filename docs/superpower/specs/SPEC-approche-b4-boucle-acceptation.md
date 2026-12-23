@@ -6,7 +6,7 @@ Contexte : la couture B4 est déjà en place — `documents.conformity_score`, `
 
 ## Overview
 
-Le KPI produit d'AfroDocs est **documents acceptés / documents générés**. B1+B2 ont construit la couche *prédictive* (validateur de conformité avant livraison) et B3 le cycle de vie (délivrance, expiration, renouvellement). Il manque la boucle *réelle* : savoir ce que l'administration a effectivement fait du document remis. Cette spec ajoute :
+Le KPI produit de Binndi est **documents acceptés / documents générés**. B1+B2 ont construit la couche *prédictive* (validateur de conformité avant livraison) et B3 le cycle de vie (délivrance, expiration, renouvellement). Il manque la boucle *réelle* : savoir ce que l'administration a effectivement fait du document remis. Cette spec ajoute :
 
 1. une table **`deliveries`** — une ligne par remise effective du document (délivrance **et** renouvellement) ;
 2. un **sondage post-livraison** côté utilisateur (« Votre document a-t-il été accepté ? ») avec motifs de rejet **fermés** (structure, mentions, destinataire, registre, pièces, autre) ;

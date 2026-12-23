@@ -1,5 +1,5 @@
 {
-  "name": "afrodocs-backend",
+  "name": "binndi-backend",
   "version": "1.0.0",
   "private": true,
   "type": "module",
@@ -10,7 +10,9 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "typecheck:tests": "tsc -p tsconfig.scripts.json",
+    "test": "node scripts/runSuites.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.39.0",

@@ -1,7 +1,7 @@
 /**
  * API client — auth par cookie HttpOnly avec refresh token (H6 sécurité).
  *
- * Les cookies `afrodocs_access` (15 min) et `afrodocs_refresh` (30 j) sont envoyés
+ * Les cookies `binndi_access` (15 min) et `binndi_refresh` (30 j) sont envoyés
  * automatiquement par le navigateur grâce à `credentials: 'include'`.
  * Aucun token n'est stocké en JavaScript — élimine le risque de vol XSS.
  *
@@ -10,9 +10,12 @@
 
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  /** Corps JSON de la réponse d'erreur. */
+  data: Record<string, unknown>;
+  constructor(message: string, status: number, data: Record<string, unknown> = {}) {
     super(message);
     this.status = status;
+    this.data = data;
   }
 }
 
@@ -48,7 +51,7 @@ async function request<T>(path: string, options: RequestInit = {}, _retried = fa
     if (refreshed) {
       return request<T>(path, options, true);
     }
-    window.dispatchEvent(new CustomEvent('afrodocs:unauthorized'));
+    window.dispatchEvent(new CustomEvent('binndi:unauthorized'));
   }
 
   if (res.status === 204) return undefined as T;
@@ -56,7 +59,7 @@ async function request<T>(path: string, options: RequestInit = {}, _retried = fa
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const message = (data as { error?: string }).error || `Erreur ${res.status}`;
-    throw new ApiError(message, res.status);
+    throw new ApiError(message, res.status, data as Record<string, unknown>);
   }
   return data as T;
 }

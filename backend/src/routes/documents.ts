@@ -17,7 +17,7 @@ import { toMarkdown, toHtml, toDocxBuffer, toPdfBuffer } from '../services/expor
 import { normalizeTemplateConfig } from '../services/templateConfig.js';
 import { logAudit, extractIp } from '../services/audit.js';
 import { documents, documentTypes, users, reworkRefusals } from '../schema.js';
-import { eq, desc, and } from 'drizzle-orm';
+import { eq, ne, desc, and } from 'drizzle-orm';
 
 const router = Router();
 
@@ -90,7 +90,7 @@ router.post('/', requireAuth, async (req: Request, res: Response) => {
     name,
     country: country ?? null,
     region: region ?? null,
-    data: JSON.stringify(data),
+    data,
     status: 'draft',
     language,
     version: 0,
@@ -147,7 +147,7 @@ router.patch('/:id', requireAuth, async (req: Request, res: Response) => {
     region: patch.data.region !== undefined ? patch.data.region : current[0].region,
   };
   await db.update(documents).set({
-    data: JSON.stringify(next.data),
+    data: next.data,
     title: next.title,
     name: next.name,
     country: next.country,
@@ -262,10 +262,15 @@ router.post('/:id/generate', requireAuth, async (req: Request, res: Response) =>
     return res.status(402).json({ error: 'Crédits insuffisants. Rechargez votre compte depuis la page Tarifs.' });
   }
 
-  await db.update(documents).set({ status: 'generating', error: null, updated_at: new Date() }).where(eq(documents.id, docId));
+  // Réservation atomique : deux clics simultanés ne lancent (et ne facturent) qu'une génération.
+  const claimed = await db.update(documents)
+    .set({ status: 'generating', error: null, updated_at: new Date() })
+    .where(and(eq(documents.id, docId), ne(documents.status, 'generating')))
+    .returning({ id: documents.id });
+  if (claimed.length === 0) return res.status(409).json({ error: 'Document en cours de génération' });
   // Débit atomique : check + debit dans la même transaction.
   if (!await debitUserAtomic(userId, cost, `Génération « ${docType.name} » (document #${docId})`)) {
-    await db.update(documents).set({ status: 'draft', updated_at: new Date() }).where(eq(documents.id, docId));
+    await db.update(documents).set({ status: doc.status, updated_at: new Date() }).where(eq(documents.id, docId));
     return res.status(402).json({ error: 'Crédits insuffisants. Rechargez votre compte depuis la page Tarifs.' });
   }
 
@@ -352,7 +357,12 @@ router.post('/:id/rework', requireAuth, async (req: Request, res: Response) => {
     return res.status(402).json({ error: 'Crédits insuffisants. Rechargez votre compte depuis la page Tarifs.' });
   }
 
-  await db.update(documents).set({ status: 'generating', error: null, updated_at: new Date() }).where(eq(documents.id, docId));
+  // Réservation atomique : deux clics simultanés ne lancent (et ne facturent) qu'une génération.
+  const claimed = await db.update(documents)
+    .set({ status: 'generating', error: null, updated_at: new Date() })
+    .where(and(eq(documents.id, docId), eq(documents.status, 'generated')))
+    .returning({ id: documents.id });
+  if (claimed.length === 0) return res.status(409).json({ error: 'Document en cours de génération' });
   // Débit atomique : check + debit dans la même transaction.
   if (!await debitUserAtomic(userId, cost, `Modification « ${docType.name} » (document #${docId})`)) {
     await db.update(documents).set({ status: 'generated', updated_at: new Date() }).where(eq(documents.id, docId));

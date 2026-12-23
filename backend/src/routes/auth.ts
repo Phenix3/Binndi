@@ -121,7 +121,7 @@ router.post('/login', async (req: Request, res: Response) => {
 
 // H6 : endpoint de refresh — valide le refresh token, rotate, émet de nouveaux tokens.
 router.post('/refresh', async (req: Request, res: Response) => {
-  const refreshCookie = (req as unknown as { cookies?: Record<string, string> }).cookies?.afrodocs_refresh;
+  const refreshCookie = (req as unknown as { cookies?: Record<string, string> }).cookies?.binndi_refresh;
   if (!refreshCookie) {
     return res.status(401).json({ error: 'Refresh token manquant' });
   }

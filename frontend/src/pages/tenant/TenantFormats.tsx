@@ -27,12 +27,12 @@ export default function TenantFormats() {
   const { push } = useToast();
 
   const institutionLabels: Record<string, string> = {
-    generic: t('tenant.format.generic'),
-    mairie: t('tenant.format.mairie'),
-    prefecture: t('tenant.format.prefecture'),
-    universite: t('tenant.format.universite'),
-    employeur: t('tenant.format.employeur'),
-    banque: t('tenant.format.bank'),
+    generic: t('tenant.formats.generic'),
+    mairie: t('tenant.formats.mairie'),
+    prefecture: t('tenant.formats.prefecture'),
+    universite: t('tenant.formats.universite'),
+    employeur: t('tenant.formats.employeur'),
+    banque: t('tenant.formats.bank'),
   };
 
   const load = () =>
@@ -50,11 +50,11 @@ export default function TenantFormats() {
     setCreating(true);
     try {
       await apiTenant.post<TenantFormatVariant>('/formats', createForm);
-      push('success', t('tenant.format.created'));
+      push('success', t('tenant.formats.created'));
       setCreating(false);
       load();
     } catch (err: any) {
-      push('error', err?.message || t('tenant.format.createError'));
+      push('error', err?.message || t('tenant.formats.createError'));
       setCreating(false);
     }
   };
@@ -62,13 +62,13 @@ export default function TenantFormats() {
   const onDelete = async (id: number, e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    if (!window.confirm(t('tenant.format.confirmDelete'))) return;
+    if (!window.confirm(t('tenant.formats.confirmDelete'))) return;
     try {
       await apiTenant.del(`/formats/${id}`);
-      push('success', t('tenant.format.deleted'));
+      push('success', t('tenant.formats.deleted'));
       load();
     } catch (err) {
-      push('error', t('tenant.format.deleteError'));
+      push('error', t('tenant.formats.deleteError'));
     }
   };
 

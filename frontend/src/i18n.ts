@@ -6,7 +6,7 @@ import en from './locales/en.json';
 export const LANGS = ['fr', 'en'] as const;
 export type Lang = (typeof LANGS)[number];
 
-const STORAGE_KEY = 'afrodocs-lang';
+const STORAGE_KEY = 'binndi-lang';
 
 function getInitialLang(): Lang {
   const saved = localStorage.getItem(STORAGE_KEY);

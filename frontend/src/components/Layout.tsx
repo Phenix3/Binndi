@@ -11,10 +11,10 @@ export function Logo({ light }: { light?: boolean }) {
   return (
     <Link to="/" className="flex items-center gap-2.5">
       <span className="grid h-9 w-9 place-items-center rounded-xl bg-forest-800 shadow-card">
-        <span className="font-display text-lg font-semibold text-sand-50">A</span>
+        <span className="font-display text-lg font-semibold text-sand-50">B</span>
       </span>
       <span className={`font-display text-xl font-semibold tracking-tight ${light ? 'text-sand-50' : 'text-forest-900'}`}>
-        Afro<span className="text-clay-500">Docs</span>
+        Binn<span className="text-clay-500">di</span>
       </span>
     </Link>
   );

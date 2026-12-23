@@ -2,7 +2,7 @@
 // Cache-first pour les assets statiques (Vite hash-changés automatiquement).
 // Network-first pour les appels API (jamais mis en cache).
 
-const CACHE_NAME = 'afrodocs-v1';
+const CACHE_NAME = 'binndi-v1';
 const STATIC_ASSETS = [
   '/',
   '/index.html',

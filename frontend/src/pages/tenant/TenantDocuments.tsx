@@ -41,12 +41,12 @@ export default function TenantDocuments() {
     setCreating(true);
     try {
       await apiTenant.post<TenantDocument>('/documents', createForm);
-      push('success', t('documents.created'));
+      push('success', t('tenant.documents.created'));
       setCreating(false);
       setCreateForm({ document_type_id: 1, title: '', country: '', region: '', language: 'fr', data: {} });
       load();
     } catch (err: any) {
-      push('error', err?.message || t('documents.createError'));
+      push('error', err?.message || t('tenant.documents.createError'));
       setCreating(false);
     }
   };

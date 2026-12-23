@@ -14,17 +14,21 @@ export const config = {
   nodeEnv: process.env.NODE_ENV || 'development',
   port: Number(process.env.PORT || 3001),
   host: process.env.HOST || '0.0.0.0',
-  jwtSecret: process.env.JWT_SECRET || 'afrodocs-dev-secret-change-me-in-production',
+  jwtSecret: process.env.JWT_SECRET || 'binndi-dev-secret-change-me-in-production',
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
-  databaseUrl: process.env.DATABASE_URL || 'postgresql://afrodocs:afrodocs@localhost:5432/afrodocs',
+  databaseUrl: process.env.DATABASE_URL || 'postgresql://binndi:binndi@localhost:5432/binndi',
   frontendOrigin: process.env.FRONTEND_ORIGIN || '*',
+  // Adresse publique (retour et confirmation des paiements). Défaut : première origine autorisée.
+  publicUrl: (process.env.PUBLIC_URL || (process.env.FRONTEND_ORIGIN || '').split(',')[0].replace('*', '')).trim().replace(/\/+$/, ''),
+  // Achats simulés (crédits offerts sans paiement) : jamais en production, sauf démo explicite.
+  allowSimulatedPurchases: process.env.NODE_ENV !== 'production' || process.env.ALLOW_SIMULATED_PURCHASES === '1',
   defaultAdminEmail: process.env.ADMIN_EMAIL || 'admin@binndi.com',
   defaultAdminPassword: process.env.ADMIN_PASSWORD || 'Admin@2026!',
   defaultAdminName: process.env.ADMIN_NAME || 'Administrateur Binndi',
 };
 
 // Valeurs de développement — interdites telles quelles en production.
-const DEV_JWT_SECRET = 'afrodocs-dev-secret-change-me-in-production';
+const DEV_JWT_SECRET = 'binndi-dev-secret-change-me-in-production';
 const DEV_ADMIN_PASSWORD = 'Admin@2026!';
 
 /**
@@ -61,6 +65,12 @@ export function assertSafeConfig(): void {
   }
   if (!process.env.FRONTEND_ORIGIN || process.env.FRONTEND_ORIGIN === '*') {
     warnings.push('FRONTEND_ORIGIN est absent ou « * » — CORS ouvert à toutes les origines.');
+  }
+  if (!config.publicUrl) {
+    warnings.push('PUBLIC_URL est absente — les paiements K-PAY seront refusés.');
+  }
+  if (config.allowSimulatedPurchases) {
+    warnings.push('ALLOW_SIMULATED_PURCHASES=1 — tout utilisateur peut obtenir des crédits sans payer.');
   }
   if (process.env.PORT !== undefined) {
     const port = Number(process.env.PORT);

@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
-import { db } from '../src/db.js';
+import { db } from './lib/testDb.js';
 import { normalizeTemplateConfig, FONT_MAP, MM_TO_TWIP } from '../src/services/templateConfig.js';
 import { toDocxBuffer, toPdfBuffer } from '../src/services/export.js';
 import type { DocumentType, Document as DocRecord } from '../src/types.js';
@@ -29,14 +29,11 @@ const MARKERS = {
   signature: 'SIGNATURE-AMINATA',
 } as const;
 
-function loadDocTypes(): DocumentType[] {
-  const rows = db.prepare('SELECT * FROM document_types WHERE is_active = 1 ORDER BY id').all() as Record<string, unknown>[];
+async function loadDocTypes(): Promise<DocumentType[]> {
+  const rows = await db.prepare('SELECT * FROM document_types WHERE is_active ORDER BY id').all() as Record<string, unknown>[];
   return rows.map((row) => ({
     ...row,
-    regions: JSON.parse(String(row.regions)),
-    countries: JSON.parse(String(row.countries)),
-    fields: JSON.parse(String(row.fields)),
-    template_config: normalizeTemplateConfig(JSON.parse(String(row.template_config ?? '{}')), String(row.template ?? 'letter')),
+    template_config: normalizeTemplateConfig((row.template_config ?? {}) as Record<string, unknown>, String(row.template ?? 'letter')),
   })) as unknown as DocumentType[];
 }
 
@@ -74,7 +71,7 @@ function buildDoc(dt: DocumentType): DocRecord {
     error: null,
     created_at: now,
     updated_at: now,
-  };
+  } as DocRecord;
 }
 
 function unzipText(file: string, entry: string): string {
@@ -146,7 +143,7 @@ function verifyDocx(file: string, dt: DocumentType): string[] {
 
 async function main() {
   fs.mkdirSync(OUT_DIR, { recursive: true });
-  const types = loadDocTypes();
+  const types = await loadDocTypes();
   if (types.length === 0) {
     console.error('Aucun type de document actif en base.');
     process.exit(1);
@@ -181,7 +178,7 @@ async function main() {
   if (failed > 0) process.exit(1);
 }
 
-main().catch((err) => {
+await main().catch((err) => {
   console.error(err);
   process.exit(1);
 });

@@ -66,8 +66,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(null);
       setSettings(null);
     };
-    window.addEventListener('afrodocs:unauthorized', onUnauthorized);
-    return () => window.removeEventListener('afrodocs:unauthorized', onUnauthorized);
+    window.addEventListener('binndi:unauthorized', onUnauthorized);
+    return () => window.removeEventListener('binndi:unauthorized', onUnauthorized);
   }, []);
 
   const login = useCallback(async (email: string, password: string) => {

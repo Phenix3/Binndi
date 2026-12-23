@@ -5,7 +5,7 @@ Dépend de : ROADMAP.md (approche A) · Contexte : système de crédits simulé 
 
 ## Overview
 
-AfroDocs a un système de crédits entièrement fonctionnel (achat de packs, débit, remboursement, transactions) mais **aucun paiement réel** : `POST /api/credits/purchase` crédite immédiatement sans aucune intégration de paiement. Cette spec remplace la simulation par des **paiements réels via K-PAY**, un agrégateur pan-africain qui offre une API REST unique couvrant Mobile Money (Orange, MTN, Airtel, M-Pesa), cartes Visa/Mastercard et portefeuilles internationaux dans **12 pays africains** (Bénin, Cameroun, Côte d'Ivoire, Congo, Congo-Brazzaville, Gabon, Kenya, Rwanda, Sénégal, Sierra Leone, Ouganda, Zambie).
+Binndi a un système de crédits entièrement fonctionnel (achat de packs, débit, remboursement, transactions) mais **aucun paiement réel** : `POST /api/credits/purchase` crédite immédiatement sans aucune intégration de paiement. Cette spec remplace la simulation par des **paiements réels via K-PAY**, un agrégateur pan-africain qui offre une API REST unique couvrant Mobile Money (Orange, MTN, Airtel, M-Pesa), cartes Visa/Mastercard et portefeuilles internationaux dans **12 pays africains** (Bénin, Cameroun, Côte d'Ivoire, Congo, Congo-Brazzaville, Gabon, Kenya, Rwanda, Sénégal, Sierra Leone, Ouganda, Zambie).
 
 Principe directeur : **un seul provider (K-PAY) au lieu de 3 adaptateurs séparés**. K-PAY agrège déjà les opérateurs locaux (Orange, MTN, Airtel, M-Pesa) — coder des adaptateurs séparés serait du travail en double.
 
@@ -31,7 +31,7 @@ Principe directeur : **un seul provider (K-PAY) au lieu de 3 adaptateurs sépar�
 - **Stripe** : pas de Stripe pour ce MVP — K-PAY couvre déjà les cartes. Possible en phase 2.
 - **Partage WhatsApp** : mentionné dans le ROADMAP comme partie de l'approche A mais déferré ici — focus sur le paiement uniquement.
 - **PWA installable** : déferré — le paiement fonctionne sans PWA.
-- **Refund automatique via K-PAY** : les remboursements restent gérés côté AfroDocs (crédit de compteur, pas de retour d'argent via le provider).
+- **Refund automatique via K-PAY** : les remboursements restent gérés côté Binndi (crédit de compteur, pas de retour d'argent via le provider).
 - **Abonnements/récurrent** : pas de paiement récurrent, uniquement des achats ponctuels.
 - **Multi-device payment** : un seul device, flow synchrone.
 
@@ -393,7 +393,7 @@ Vérifications globales : `npm --prefix backend run typecheck`, `npm --prefix fr
 
 ## Open Questions
 
-1. **Pays non couvert par K-PAY** : que faire pour les 33 autres pays d'AfroDocs ? → Fallback : mode simulation + message « Paiement non disponible dans votre pays ». K-PAY en ajoute régulièrement.
+1. **Pays non couvert par K-PAY** : que faire pour les 33 autres pays de Binndi ? → Fallback : mode simulation + message « Paiement non disponible dans votre pays ». K-PAY en ajoute régulièrement.
 2. **Numéro de téléphone** : format international (+XXX) ou local ? → K-PAY accepte les deux, mais on stocke en format international pour la portabilité.
 3. **Expiration des paiements** : combien de temps un `pending` reste-t-il ouvert ? → 15 minutes (configurable), après quoi le statut passe à `cancelled`.
 4. **Frais K-PAY (5%)** : les absorber ou les refacturer ? → Absorber dans le MVP, réévaluer après les premiers revenus.

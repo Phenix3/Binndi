@@ -9,12 +9,22 @@ jobs:
   ci:
     runs-on: ubuntu-latest
 
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
     env:
-      # Base SQLite jetable pour la CI — les suites verify* écrivent des fixtures
-      # (user_id 1, document_type_id 1…) : on n'ouvre jamais une base réelle.
-      # Chemin absolu car certaines étapes changent de répertoire de travail.
-      DB_PATH: ${{ github.workspace }}/backend/data/ci-test.db
-      NODE_ENV: development
+      # Serveur de test : runSuites.mjs y crée une base jetable par suite.
+      TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
 
     steps:
       - uses: actions/checkout@v4
@@ -22,7 +32,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: |
             backend/package-lock.json
@@ -41,21 +51,12 @@ jobs:
       - name: Typecheck frontend (lint)
         run: npm --prefix frontend run lint
 
-      # Les suites importent directement db.ts (schéma + migrations) et comptent sur
-      # le seed idempotent (admin = user_id 1, types de documents = 1…). Elles
-      # n'utilisent ni clé IA, ni SMTP, et nettoient leurs fixtures à la fin.
-      - name: Seed test database
-        working-directory: backend
-        run: npx tsx --eval "import('./src/data/seed.js').then((m) => m.seed())"
+      - name: Typecheck tests
+        run: npm --prefix backend run typecheck:tests
 
-      - name: Run verify suites
-        working-directory: backend
-        run: |
-          set -e
-          for suite in scripts/verify*.ts; do
-            echo "▶ $suite"
-            npx tsx "$suite"
-          done
+      # Migrations + seed, puis chaque suite sur sa propre base. Ni clé IA, ni SMTP.
+      - name: Run tests
+        run: npm --prefix backend test
 
       - name: Build backend
         run: npm --prefix backend run build

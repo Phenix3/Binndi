@@ -1,4 +1,4 @@
-# PLAN: Mise en production d'AfroDocs (MVP)
+# PLAN: Mise en production de Binndi (MVP)
 
 Statut : PRÊT POUR EXÉCUTION · Branche cible : `main` (f5370ad) · Base : repo actuel, aucune infra existante
 Contexte : décision produit — mise en production **avant** l'approche C (multi-tenant). La base SQLite est conservée pour le lancement (voir décision D1) ; la migration Postgres est déclenchée par C ou par la cible d'hébergement (scénario 2).
@@ -13,7 +13,7 @@ Contexte : décision produit — mise en production **avant** l'approche C (mult
 | D2 | Cible d'hébergement | **VPS** (OVH/Scaleway/DigitalOcean) ou PaaS à disque persistant — fichiers et SQLite survivent | Serverless / FS éphémère → Postgres obligatoire (coût : refactor async complet, hors périmètre immédiat) |
 | D3 | Env & secrets | Ajouter **`dotenv`** + **`.env.example`** versionné (ignoré dans `.gitignore`, déjà le cas) ; **validation au démarrage** : `JWT_SECRET` ≠ valeur de dev, `ADMIN_PASSWORD` ≠ défaut, `FRONTEND_ORIGIN` ≠ `*` en prod | Env injecté uniquement par le service manager (fragile, pas de check) |
 | D4 | Frontend en prod | **Même origine** : Nginx sert `frontend/dist` et proxie `/api` → backend:3001 (le frontend utilise des chemins relatifs `/api/*`, aucun `VITE_API_URL` à introduire) | CORS cross-origin + `VITE_API_URL` (surface, pas nécessaire) |
-| D5 | Service manager | **systemd** (unit `afrodocs-api`) ou PM2 — restart on failure, logs journald | `nohup` (rejeté : pas de restart) |
+| D5 | Service manager | **systemd** (unit `binndi-api`) ou PM2 — restart on failure, logs journald | `nohup` (rejeté : pas de restart) |
 | D6 | TLS | **Caddy** (auto-HTTPS Let's Encrypt, le plus simple) ou Nginx + certbot | — |
 | D7 | CI | GitHub Actions : typecheck backend + frontend, **toutes les suites `verify*`** (elles tournent sur la vraie base fichier — aucune config serveur), build backend + frontend | Aucun CI (rejeté) |
 | D8 | Sauvegardes | Cron nightly : `sqlite3 .backup` après `PRAGMA wal_checkpoint(TRUNCATE)` → copie chiffrée hors serveur (S3/Scaleway Object Storage/B2) + rétention 14 j | Copie brute du fichier (risque WAL incohérent) |
@@ -62,7 +62,7 @@ Fichiers : `backend/package.json`, `backend/src/config.ts`, `backend/.env.exampl
 1. Ajouter **`dotenv`** ; `config.ts` charge `.env` (`import 'dotenv/config'` en premier).
 2. Créer **`.env.example`** documenté : `PORT`, `HOST`, `DB_PATH`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `FRONTEND_ORIGIN`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME`, `NODE_ENV`.
 3. **Validation au démarrage** (`index.ts`, avant `listen`) :
-   - `NODE_ENV === 'production'` ⇒ `JWT_SECRET` ≠ `afrodocs-dev-secret-…` (sinon **exit 1**) ;
+   - `NODE_ENV === 'production'` ⇒ `JWT_SECRET` ≠ `binndi-dev-secret-…` (sinon **exit 1**) ;
    - idem `ADMIN_PASSWORD` ≠ `Admin@2026!` et `FRONTEND_ORIGIN` ≠ `*` (log d'alerte ou exit selon la politique retenue — recommandation : exit 1 pour JWT, alerte pour CORS/admin) ;
    - refuser `NODE_ENV=production` avec `PORT` inconnu.
 4. Vérification : `npm --prefix backend run typecheck` + démarrage avec env minimal (échec attendu sans JWT secret) et complet.
@@ -72,7 +72,7 @@ Fichiers : `backend/package.json`, `backend/src/config.ts`, `backend/.env.exampl
 1. **VPS** :
    - Node **LTS** (≥ 20) + `npm ci --prefix backend` (better-sqlite3 se compile ou prend les prébuilds selon l'ABI) ;
    - `npm --prefix backend run build` puis `node dist/index.js` ;
-   - **unit systemd** `afrodocs-api.service` : `EnvironmentFile=/etc/afrodocs/.env`, `Restart=always`, `User=afrodocs`, `WorkingDirectory=/opt/afrodocs`, `ExecStart=/usr/bin/node dist/index.js` ;
+   - **unit systemd** `binndi-api.service` : `EnvironmentFile=/etc/binndi/.env`, `Restart=always`, `User=binndi`, `WorkingDirectory=/opt/binndi`, `ExecStart=/usr/bin/node dist/index.js` ;
    - health probe : `curl http://127.0.0.1:3001/api/health`.
 2. **PaaS à disque persistant** (Render/Railway/Fly volume) : définir `DB_PATH` sur le volume persistant, commande de démarrage `npm --prefix backend run build && node backend/dist/index.js` (ou script racine), health check sur `/api/health`.
 3. Vérification : `GET /api/health` répond depuis le service, `systemctl status` OK, restart automatique testé (`kill -9`).
@@ -81,7 +81,7 @@ Fichiers : `backend/package.json`, `backend/src/config.ts`, `backend/.env.exampl
 
 1. `npm --prefix frontend run build` → `frontend/dist`.
 2. **Nginx** (ou Caddy) :
-   - `root /opt/afrodocs/frontend/dist`, `try_files $uri /index.html` (SPA) ;
+   - `root /opt/binndi/frontend/dist`, `try_files $uri /index.html` (SPA) ;
    - `location /api { proxy_pass http://127.0.0.1:3001; }` (chemins relatifs du frontend — aucune config CORS nécessaire en même origine) ;
    - gzip, cache des assets `dist/assets/*` (immutables).
 3. Domaine + **TLS** (D6) : Caddy auto-HTTPS ou certbot ; le `vite.config.ts` référence déjà `allowedHosts: ['.monkeycode-ai.live']` pour dev/preview — à aligner sur le domaine final.
@@ -96,8 +96,8 @@ Fichiers : `backend/package.json`, `backend/src/config.ts`, `backend/.env.exampl
 ### M5 — Sauvegardes, logs et monitoring
 
 1. **Script `scripts/backup.sh`** (ou cron systemd) :
-   - `sqlite3 backend/data/afrodocs.db "PRAGMA wal_checkpoint(TRUNCATE);"` ;
-   - `sqlite3 backend/data/afrodocs.db ".backup '/tmp/afrodocs-$(date +%F).db'"` ;
+   - `sqlite3 backend/data/binndi.db "PRAGMA wal_checkpoint(TRUNCATE);"` ;
+   - `sqlite3 backend/data/binndi.db ".backup '/tmp/binndi-$(date +%F).db'"` ;
    - copie chiffrée (rclone/S3) vers un stockage externe, rétention 14 j ;
    - test de restauration mensuel (charge dans une instance de contrôle).
 2. Logs : journald (systemd) ou plateforme ; rotation activée ; `[acceptance]`, `[conformity]`, `[mail]`, `[notifications]` suffisent au diagnostic.

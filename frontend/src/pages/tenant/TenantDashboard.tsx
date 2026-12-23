@@ -21,10 +21,10 @@ export default function TenantDashboard() {
   }, []);
 
   const planLabels: Record<string, string> = {
-    trial: t('tenant.planTrial'),
-    starter: t('tenant.planStarter'),
-    pro: t('tenant.planPro'),
-    enterprise: t('tenant.planEnterprise'),
+    trial: t('tenant.nav.planTrial'),
+    starter: t('tenant.nav.planStarter'),
+    pro: t('tenant.nav.planPro'),
+    enterprise: t('tenant.nav.planEnterprise'),
   };
 
   if (loading) {
